@@ -26,6 +26,7 @@ from langchain_core.messages import BaseMessage
 from config.setting import QaConfig
 from core.cache import build_cache, corpus_fingerprint
 from core.context_budget import estimate_tokens
+from core.metrics import metrics
 from core.postcheck import postcheck
 from indexing.vector_storage import VectorStoreManager
 from querying.answer import AnswerGenerator
@@ -269,6 +270,7 @@ class RagPipeline:
             },
         )
         cached = self._cache.get_json(cache_key)
+        metrics.incr("cache_hit" if cached and "context" in cached else "cache_miss")
         if cached and "context" in cached:
             cached["evidence"] = [RetrievedEvidence(**e) for e in cached.get("evidence", [])]
             cached.setdefault("relaxed", False)
@@ -368,6 +370,7 @@ class RagPipeline:
         if not evs:
             return [], False
 
+        metrics.incr("relaxed")
         log.info(
             "阈值降级：正常阈值下为空，放宽到 %.2f 取 %d 条（top1=%.3f）",
             relaxed_line,

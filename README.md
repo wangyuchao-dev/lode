@@ -150,6 +150,104 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1
 
 `/api/ready` 只检查必要条件（Key 是否配、向量库目录是否在），**不真的调一次模型** —— 它会被每几秒打一次，调模型既费钱又会被限流。
 
+## 上生产：从「能跑」到「能扛」
+
+这一节是给部署的人看的。默认配置只适合本机调试，对外提供服务前必须改四处。
+
+### 1. 四个必改的开关
+
+| 环境变量 | 作用 | 不配的后果 |
+|---|---|---|
+| `API_KEY` | 接口鉴权（Bearer 或 X-API-Key） | 生产环境**直接拒绝启动** |
+| `CORS_ORIGINS` | 允许的跨源，逗号分隔 | 生产环境填 `*` 会**拒绝启动** |
+| `RATE_LIMIT_PER_MINUTE` | 每客户端每分钟上限，0 关闭 | 一个 for 循环能刷完当天模型额度 |
+| `MAX_UPLOAD_MB` | 单文件上限 | 一个 2G 文件能打满磁盘与内存 |
+
+生成密钥：
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+启动时会自检（`core/config_check.py`）：生产环境缺 Key、Key 短于 16 位、CORS 为 `*`，都**拒绝启动**并打印原因。
+开发环境缺 Key 只告警 —— 留一个能起来的空壳，便于先确认端口和健康检查，再去配 Key。
+
+### 2. 调接口要带凭证
+
+```bash
+curl -H "Authorization: Bearer $API_KEY" http://127.0.0.1:8000/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"session_id":"s1","question":"审计日志要保留多久"}'
+```
+
+不需要凭证的只有 `/api/health`、`/api/ready`、`/api/version`、`/metrics` 和前端静态页。
+这几个必须公开：编排要靠健康检查判活，Prometheus 要从内网直接抓。
+
+### 3. 限流按客户端分桶
+
+令牌桶，不是固定窗口 —— 固定窗口在边界会放过两倍流量。
+`/api/chat` 一次算 3 个令牌（它触发检索 + 生成），其余接口算 1 个。
+超限返回 `429` 并带 `Retry-After`，日志里记 `rate_limited` 指标。
+
+单进程内存计数：多副本时每个副本各限各的，总速率约等于副本数 × 限值。
+要全局精确限流得上 Redis（`INCR` + `EXPIRE`），这一版留了扩展点没做。
+
+### 4. 指标在 `/metrics`
+
+Prometheus 文本格式，无需额外依赖：
+
+```
+zy_http_requests_total{method,path,status}      请求数
+zy_http_request_duration_seconds{path}          耗时直方图
+zy_events_total{kind}                           cache_hit / cache_miss / relaxed / rate_limited / ingest_rejected
+zy_uptime_seconds                               进程运行时长
+```
+
+`path` 会做归一化（长 id 抹成 `{id}`），否则每来一个文档就多一条时间序列，Prometheus 会被打挂。
+
+抓取配置：
+
+```yaml
+scrape_configs:
+  - job_name: zhiyuan
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["10.0.0.12:8000"]
+```
+
+建议的三条告警：5xx 比例 > 1%、P95 > 5s、`zy_events_total{kind="relaxed"}` 持续增长
+（后者说明相关性阈值定高了，降级在频繁救场）。
+
+### 5. 压测结果（单实例，本机）
+
+| 接口 | 并发 | 总请求 | QPS | P95 | 备注 |
+|---|---|---|---|---|---|
+| `GET /api/health` | 20 | 300 | 833 | 60 ms | 纯框架路径 |
+| `GET /api/health` | 50 | 500 | 1038 | 59 ms | 并发翻倍，QPS 仍在线性区 |
+| `GET /api/documents` | 20 | 200 | 616 | 102 ms | 含鉴权 + 查会话绑定 |
+| `POST /api/chat` | 5 | 10 | — | ≈ 1.8 s | 受模型生成限制，见下 |
+
+复现：`python scripts/loadtest.py --path /api/health --concurrency 50 --requests 500`
+
+**结论：框架不是瓶颈，模型调用才是。** 轻接口单实例能到 1000 QPS，
+而问答一次要 1.7 s —— 单实例的问答容量 ≈ 线程池 40 / 1.7 s ≈ **23 QPS**。
+
+### 6. 扩容路径
+
+问答接口是同步函数，FastAPI 会放到线程池执行（不阻塞事件循环），所以单实例并发上限取决于线程池大小。
+往上走的顺序：
+
+1. **先加副本**（`--workers 2` 或多容器），配合 Redis 共享检索缓存；
+2. **把文档绑定从进程内存挪到库里** —— 现在 `_session_docs` 在进程内，多 worker 下同一会话的两次请求可能落到不同进程，第二次就找不到文档了。这是当前版本上多副本的**硬前提**；
+3. 读多写少的场景可以把 `/api/documents` 的结果缓存一层；
+4. 真到模型侧成瓶颈，再考虑请求队列 + 异步任务（上传建库本来就适合异步化）。
+
+### 7. 优雅停机
+
+收到 `SIGTERM` 后：停止接新连接 → 等进行中的请求结束（默认 20 s）→ 退出。
+SSE 长连接会被这个时间兜住，不会在部署时被硬切断。
+容器里要给足时间：K8s 的 `terminationGracePeriodSeconds` 必须大于这个值，否则会被 SIGKILL。
+
 ## 主链路：一次问答经过哪些环节
 
 每条线都是一个可单测的模块，不是散在路由函数里的 if-else：
