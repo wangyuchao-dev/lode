@@ -13,6 +13,7 @@ from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
 from config.prompts import REWRITE_PROMPT
+from core.llm_trace import timed
 
 
 class QueryRewriter:
@@ -34,6 +35,9 @@ class QueryRewriter:
         question = (question or "").strip()
         chat_history = chat_history or []
 
-        rewrite = self._chain.invoke({"question": question, "chat_history": chat_history})
+        model = getattr(self.__llm, "model_name", None) or getattr(self.__llm, "model", "unknown")
+        with timed("rewrite", model, len(question or "")) as tr:
+            rewrite = self._chain.invoke({"question": question, "chat_history": chat_history})
+            tr["output_chars"] = len(rewrite or "")
         rewrite = rewrite.strip()
         return rewrite

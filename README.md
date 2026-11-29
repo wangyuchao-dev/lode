@@ -248,6 +248,48 @@ scrape_configs:
 SSE 长连接会被这个时间兜住，不会在部署时被硬切断。
 容器里要给足时间：K8s 的 `terminationGracePeriodSeconds` 必须大于这个值，否则会被 SIGKILL。
 
+### 8. 建库走异步（大文档必开）
+
+同步上传的问题是反直觉的：一份 50 页 PDF 要建库 20–60 秒，网关 60 秒超时先返回 504，
+而**后台其实已经把库建好了**。用户看到失败、重新上传，你告诉他其实成功了 ——
+这是最难解释的一种故障。
+
+加 `?async=true` 走异步：
+
+```bash
+# 1) 上传，立刻返回 202 + task_id（实测 35 ms，同步要 2.7 s）
+curl -X POST "http://127.0.0.1:8000/api/documents?async=true&session_id=s1" \
+  -H "Authorization: Bearer $API_KEY" \
+  -F "file=@samples/04-带页眉页脚的采购报销办法.pdf"
+# → {"task_id":"374e8576...","status":"pending","poll":"/api/tasks/374e8576..."}
+
+# 2) 轮询
+curl -H "Authorization: Bearer $API_KEY" http://127.0.0.1:8000/api/tasks/374e8576...
+# → {"status":"succeeded","result":{"file_hash":"...","bound_to":"s1"}}
+```
+
+状态流转：`pending → running → succeeded / failed / interrupted`。
+`interrupted` 是进程重启留下的任务 —— 明确告诉客户端「这个任务没了，请重传」，
+而不是让它永远等一个不会再完成的任务。
+
+建库并发度默认 2。开到 8 不会更快：embedding 接口会限流，问答线程也会被饿死。
+
+### 9. 模型调用能看到花在哪
+
+```bash
+curl -H "Authorization: Bearer $API_KEY" "http://127.0.0.1:8000/api/stats/llm?days=7"
+```
+
+按步骤（`intent` / `rewrite` / `answer` / `answer_stream`）给出调用次数、失败数、
+平均与 P95 延迟、输入输出字符数。三个信号各有含义：
+
+- **失败率在涨** → 模型侧出问题，不是你的代码
+- **prompt 字符数在涨** → 上下文预算失效，答案会越来越贵
+- **P95 远高于平均** → 有慢请求在拖尾，通常是长文档检索
+
+记字符不记 token：token 依赖具体分词器，本地估的和账单上的数对不上，
+写出来会让人误以为是成本数据。
+
 ## 主链路：一次问答经过哪些环节
 
 每条线都是一个可单测的模块，不是散在路由函数里的 if-else：

@@ -16,6 +16,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
 
 from config.prompts import INTENT_PROMPT
+from core.llm_trace import timed
 
 
 class IntentResult(BaseModel):
@@ -45,7 +46,12 @@ class IntentRecognizer:
     def recognize(self, user_input: str, chat_history: str | None = None) -> IntentResult:
         """识别一句话的意图与槽位；传 chat_history 能显著提高短回答的判定准确率（如「大连甘井子」）"""
         chat_history = chat_history if chat_history else ""
-        result = self.__chain.invoke(input={"chat_history": chat_history, "user_input": user_input})
+        model = getattr(self.__llm, "model_name", None) or getattr(self.__llm, "model", "unknown")
+        with timed("intent", model, len(user_input or "")) as t:
+            result = self.__chain.invoke(
+                input={"chat_history": chat_history, "user_input": user_input}
+            )
+            t["output_chars"] = len(str(result or ""))
         if result is None:
             result = IntentResult(intents=["general"], slots={}, confidence=0.0)
         return result

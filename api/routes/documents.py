@@ -9,12 +9,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import JSONResponse
 
 from api.deps import ServiceNotReady, get_agent, get_ingestor
 from api.schemas import DocumentUploadResponse
 from config.setting import QaConfig
 from core.metrics import metrics
+from core.tasks import get_runner
 from indexing.hash_calculate import HashCalculate
 from indexing.indexing_pipeline import IngestionRejected
 
@@ -115,11 +117,30 @@ def _remove_quietly(path: str) -> None:
         pass  # 清理失败不影响主流程，日志里已经有原始错误
 
 
-@router.post("/documents", response_model=DocumentUploadResponse)
+def _ingest_task(payload: dict) -> dict:
+    """在后台线程里跑：算指纹 → 建库 → 绑定会话。
+
+    注意这里重新查了一次 ingestor / agent，不能捕获请求作用域里的对象 ——
+    请求结束后它们可能已经被回收，而且 Agent 不是线程安全的。
+    """
+    dest = payload["path"]
+    file_hash = HashCalculate().compute_hash_from_file(dest)
+    _ingestor().build_from_source(dest)
+    _agent().bind_document(payload["session_id"], file_hash)
+    return {
+        "file_hash": file_hash,
+        "file_name": payload["name"],
+        "size_bytes": payload["size"],
+        "bound_to": payload["session_id"],
+    }
+
+
+@router.post("/documents", response_model=None)
 async def upload_document(
     request: Request,
     session_id: str = Form(...),
     file: UploadFile = File(...),
+    async_mode: bool = Query(False, alias="async"),
 ):
     """
     上传文档 → 切分入库 → 绑定到当前会话
@@ -140,7 +161,26 @@ async def upload_document(
 
     safe_name, size = _save_upload(file, cfg.max_upload_mb)
     dest = os.path.join(UPLOAD_DIR, safe_name)
-    log.info("收到上传文件 name=%s size=%dKB", safe_name, size // 1024)
+    log.info("收到上传文件 name=%s size=%dKB async=%s", safe_name, size // 1024, async_mode)
+
+    # 异步模式：立刻返回 202 + task_id，建库在后台线程里跑。
+    # 大文档（几十秒）必须走这条，否则网关会先超时，用户以为失败但库其实建好了。
+    if async_mode:
+        task_id = get_runner().submit(
+            "ingest",
+            {"path": dest, "name": safe_name, "size": size, "session_id": session_id},
+            _ingest_task,
+        )
+        return JSONResponse(
+            status_code=202,
+            content={
+                "task_id": task_id,
+                "status": "pending",
+                "file_name": safe_name,
+                "size_bytes": size,
+                "poll": f"/api/tasks/{task_id}",
+            },
+        )
 
     try:
         # 算指纹 → 入库（已入过库的会跳过向量化）
