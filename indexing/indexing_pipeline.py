@@ -34,6 +34,11 @@ class IndexingPipeline:
             ),
         )
 
+    @property
+    def vector_store(self) -> VectorStoreManager:
+        """只读暴露，给调试接口列切分块用。"""
+        return self._vector_store
+
     def build_from_source(self, pdf_source: str) -> str:
         """算指纹 → 清洗切分 → 入库；已入过库的会复用，返回文件指纹"""
         file_hash = self._hash_calculator.compute_hash_from_file(pdf_source)

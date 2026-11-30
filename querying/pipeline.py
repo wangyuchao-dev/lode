@@ -334,6 +334,43 @@ class RagPipeline:
         )
         return result
 
+    def debug_retrieval(self, file_hashes, question: str, top_k: int = 3) -> dict:
+        """只检索、不生成，把「进了上下文的」和「被阈值挡掉的」分开返回。
+
+        排查「答不出」时，这两种情况要区分开：
+          · dropped 里根本没有正确片段 → 召回或切分有问题
+          · dropped 里有、但分数不够 → 阈值定高了
+        以前只能靠加日志、重启、再问一遍，这个接口把过程直接摊开。
+        """
+        cfg = self._config
+        found = self.retrieve_multi(
+            file_hashes, question, [], top_k=top_k, precomputed_query=question
+        )
+        ranked = getattr(self._rerank_pipeline, "last_ranked", None) or []
+        kept_n = len(found["evidence"])
+
+        def brief(doc, score):
+            meta = doc.metadata or {}
+            return {
+                "score": round(float(score), 4) if score is not None else None,
+                "page": meta.get("page"),
+                "source": meta.get("source"),
+                "chars": len(doc.page_content),
+                "preview": doc.page_content.replace("\n", " ")[:160],
+            }
+
+        return {
+            "question": question,
+            "file_hashes": list(file_hashes or []),
+            "min_score": cfg.min_score,
+            "min_score_relaxed": getattr(cfg, "min_score_relaxed", None),
+            "relaxed": bool(found.get("relaxed")),
+            "context_chars": len(found.get("context") or ""),
+            "total_candidates": len(ranked),
+            "kept": [brief(d, s) for d, s in ranked[:kept_n]],
+            "dropped": [brief(d, s) for d, s in ranked[kept_n:]],
+        }
+
     def _relax_if_empty(self, evidence_list: list[RetrievedEvidence]):
         """正常阈值下一条证据都不剩时，用降级阈值再挑一次（只挑 top-1）。
 

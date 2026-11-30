@@ -290,6 +290,33 @@ curl -H "Authorization: Bearer $API_KEY" "http://127.0.0.1:8000/api/stats/llm?da
 记字符不记 token：token 依赖具体分词器，本地估的和账单上的数对不上，
 写出来会让人误以为是成本数据。
 
+### 10. 答不出的时候，先看这两个接口
+
+```bash
+# 它到底被切成了什么
+curl -H "Authorization: Bearer $API_KEY" \
+  "http://127.0.0.1:8000/api/documents/<file_hash>/chunks?limit=20"
+
+# 检索的每个候选：进上下文的 vs 被阈值挡掉的
+curl -X POST -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"question":"审计日志保留多久","file_hashes":["<file_hash>"],"top_k":3}' \
+  http://127.0.0.1:8000/api/search
+```
+
+`/api/search` 把 `kept` 和 `dropped` 分开返回，这个区分决定了排查方向：
+
+| 现象 | 结论 |
+|---|---|
+| `dropped` 里根本没有正确片段 | 召回或切分有问题 —— 去看 chunks |
+| `dropped` 里有、只是分数不够 | 阈值定高了 —— 调 `MIN_SCORE` |
+| 一条都没有 | 文档里确实没写，系统答「未找到」是对的 |
+
+这两个接口不调生成模型，调试不花钱。
+
+**它们上线第一天就抓到一个真问题**：3 页的制度文档切出 8 块，其中 1 块是 64 字的封面
+（标题 + 文档编号 + 版本），以 0.451 分混进上下文 —— 它不可能回答问题，只会稀释注意力。
+修完 01 文档变成 7 块、最短块 152 字，top1 从 0.851 升到 0.872。
+
 ## 主链路：一次问答经过哪些环节
 
 每条线都是一个可单测的模块，不是散在路由函数里的 if-else：

@@ -36,7 +36,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from api.middleware import RequestContextMiddleware
 from api.ratelimit import RateLimitMiddleware, TokenBucketLimiter
-from api.routes import chat, documents, ops, tasks
+from api.routes import chat, debug, documents, ops, tasks
 from api.security import ApiKeyMiddleware
 from config.setting import QaConfig
 from config.version import __version__
@@ -109,6 +109,7 @@ app.include_router(ops.router)  # GET /api/health、/api/ready、/api/version
 app.include_router(documents.router)  # POST/GET/DELETE /api/documents
 app.include_router(chat.router)  # POST /api/chat、/api/chat/stream、POST /api/reset
 app.include_router(tasks.router)  # GET /api/tasks/{id}、/api/tasks
+app.include_router(debug.router)  # POST /api/search、GET /api/documents/{hash}/chunks
 
 # 前端单页：挂在根路径，打开 http://127.0.0.1:8000 就是聊天界面。
 # 必须放在 include_router 之后 —— mount("/") 会兜住所有未匹配路径，
