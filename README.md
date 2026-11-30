@@ -9,17 +9,10 @@
 把几十页制度 PDF 变成「问一句话、答案带出处」的知识库。
 核心不是把文档塞进向量库，而是**把检索做准**：意图先分流、双路召回、按名次融合、精排压噪、阈值兜底，每一步的收益都用同一套 34 题评测集量化过。
 
-```
-文档上传 → 切分 → 向量入库（cosine）
-    ↓
-提问 → 意图识别（规则快判优先）→ 查询改写（按需）
-    ↓
-双路召回：稠密向量 + BM25  →  RRF 按名次融合（0.7 / 0.3）
-    ↓
-精排（qwen3-rerank）→ 相关性阈值 0.3 → 拼上下文
-    ↓
-生成答案（标注出处条款）→ SSE 流式返回
-```
+[![知渊架构图：上传建库 + 双路召回 → RRF → 精排 → 阈值 → 预算装配 → 生成 → 硬校验](docs/archify/zhiyuan-architecture.png)](https://wangyuchao-dev.github.io/zhiyuan/archify/zhiyuan-architecture.html)
+
+> **点图进在线交互版** —— 鼠标拖拽画布、点任意节点看上下游链路、按 `/` 搜节点、按 `F` 进演示模式、右上角可导出 SVG / PNG。
+> 图不是手绘的，是从 [docs/archify/zhiyuan-architecture.json](docs/archify/zhiyuan-architecture.json) 这份结构化描述渲染出来的（archify，单文件离线 HTML，无外部依赖）。
 
 ## 效果
 

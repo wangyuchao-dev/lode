@@ -1,0 +1,218 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "知渊 · 企业知识库问答系统 — 主链路",
+    "subtitle": "上传 PDF → 清洗 → 切分 → 向量化入 Chroma；提问走双路召回 → RRF → 精排阈值 → 预算装配 → 生成 → 硬校验",
+    "output": "zhiyuan-architecture.html",
+    "visual_preset": "signal-flow",
+    "quality_profile": "showcase",
+    "locale": "zh-CN"
+  },
+  "components": [
+    {
+      "id": "web",
+      "type": "external",
+      "label": "浏览器",
+      "sublabel": "Vue 3 · 流式渲染",
+      "pos": [
+        20,
+        60
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "接口层",
+      "sublabel": "FastAPI · 鉴权限流",
+      "pos": [
+        230,
+        60
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "orch",
+      "type": "backend",
+      "label": "Agent 编排",
+      "sublabel": "意图 → 改写 → 计划",
+      "pos": [
+        440,
+        60
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "recall",
+      "type": "backend",
+      "label": "双路召回",
+      "sublabel": "向量 + BM25 并行",
+      "pos": [
+        650,
+        60
+      ],
+      "size": [
+        130,
+        64
+      ],
+      "emphasis": true
+    },
+    {
+      "id": "rrf",
+      "type": "backend",
+      "label": "RRF 融合",
+      "sublabel": "只比名次，不加分",
+      "pos": [
+        860,
+        60
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "rerank",
+      "type": "cloud",
+      "label": "qwen3-rerank",
+      "sublabel": "精排 + 阈值 0.45",
+      "pos": [
+        860,
+        230
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "budget",
+      "type": "backend",
+      "label": "上下文装配",
+      "sublabel": "2600 token 预算",
+      "pos": [
+        650,
+        230
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "answer",
+      "type": "cloud",
+      "label": "通义千问",
+      "sublabel": "逐 token 流式生成",
+      "pos": [
+        440,
+        230
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "post",
+      "type": "security",
+      "label": "后置硬校验",
+      "sublabel": "错误码 · 数字 · 日期",
+      "pos": [
+        230,
+        230
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "chroma",
+      "type": "database",
+      "label": "Chroma",
+      "sublabel": "1536 维 · 余弦距离",
+      "pos": [
+        440,
+        400
+      ],
+      "size": [
+        130,
+        64
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c1",
+      "from": "web",
+      "to": "api",
+      "label": "HTTP / SSE"
+    },
+    {
+      "id": "c2",
+      "from": "api",
+      "to": "orch",
+      "label": "提问"
+    },
+    {
+      "id": "c3",
+      "from": "orch",
+      "to": "recall",
+      "label": "检索查询"
+    },
+    {
+      "id": "c4",
+      "from": "recall",
+      "to": "rrf",
+      "label": "两路候选"
+    },
+    {
+      "id": "c5",
+      "from": "rrf",
+      "to": "rerank",
+      "label": "候选池 8 条"
+    },
+    {
+      "id": "c6",
+      "from": "rerank",
+      "to": "budget",
+      "label": "≥0.45 保留",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c7",
+      "from": "budget",
+      "to": "answer",
+      "label": "证据 + 出处"
+    },
+    {
+      "id": "c8",
+      "from": "answer",
+      "to": "post",
+      "label": "答案"
+    },
+    {
+      "id": "c9",
+      "from": "post",
+      "to": "api",
+      "label": "通过 / 保守话术"
+    },
+    {
+      "id": "c12",
+      "from": "chroma",
+      "to": "recall",
+      "label": "向量检索"
+    }
+  ]
+}
