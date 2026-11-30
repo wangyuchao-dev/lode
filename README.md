@@ -343,6 +343,9 @@ curl -X POST -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/j
 - 父块按**章**切（「第X章」「一、」），不按小节 —— 按小节切就救不了跨节问题
 - 检索用子块（220 字，精度高），精排后按 `parent_id` 去重，喂模型时换成父块（约 900 字）
 - 父块占预算多，2600 token 一轮只装得下 1–2 个，这是有意的取舍
+- **条数由预算决定，不是由 top_k 决定**：`rerank_candidate_n=8` 是候选池，
+  `rerank_top_n=3` 只是上限保护。装几条取决于每块多大 —— 写死条数会让
+  「3 条」对父块来说变成空承诺（一个父块 926 字，三个就超预算了）
 
 想让两个都跑一遍对比，`python scripts/loadtest.py` 之外还可以直接看：
 

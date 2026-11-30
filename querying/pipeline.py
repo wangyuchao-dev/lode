@@ -48,7 +48,8 @@ def _render_evidence(ev: RetrievedEvidence, idx: int) -> str:
     也和 RerankPipeline 内部保持一致 —— 两处格式不同会让引用编号对不上。
     """
     page = f"第{ev.page + 1}页" if ev.page is not None else "未知页"
-    return f"[证据{idx} | 来源：{ev.source} | {page}]\n{ev.content}"
+    where = f"{page} | {ev.parent_title}" if getattr(ev, "parent_title", None) else page
+    return f"[证据{idx} | 来源：{ev.source} | {where}]\n{ev.content}"
 
 
 def _dump_evidence(ev: RetrievedEvidence) -> dict:
@@ -299,10 +300,14 @@ class RagPipeline:
             recalled_docs = rrf_fuse(per_doc_hits, k=self._config.rrf_k)
 
         # 4. 精排 + 阈值过滤（低于 QaConfig.min_score 的片段在这里被丢掉）
+        # 候选池放大到 rerank_candidate_n：真正的条数交给预算决定。
+        # top_k 从「目标条数」退化为「上限保护」—— 小块文档不至于塞太多，
+        # 大块文档也不会因为写死 3 条而必然超预算。
+        candidate_n = max(top_k, getattr(self._config, "rerank_candidate_n", 8))
         evidence_list, _ = self._rerank_pipeline.rerank(
             query=search_query,
             recalled_docs=recalled_docs,
-            final_top_n=top_k,
+            final_top_n=candidate_n,
         )
 
         # 4.1 父子分块去重：命中的是子块，喂的是父块。同一章命中三块时，
@@ -314,7 +319,7 @@ class RagPipeline:
 
         # 4.5 上下文预算：超出总预算的证据整条丢弃（不截断，半句话比没有更误导），
         # 编号按保留后的顺序重排 —— 否则会出现 [1][3][5]，模型引用会乱。
-        evidence_list, context, ctx_stats = self._fit_budget(evidence_list)
+        evidence_list, context, ctx_stats = self._fit_budget(evidence_list, max_items=top_k)
 
         # 5. 只返回检索结果，生成交给调用方（普通问答 / 流式问答共用这一份）
         result = {
@@ -441,7 +446,7 @@ class RagPipeline:
             self._cache.incr("relaxed", 86400)
         return evs, True
 
-    def _fit_budget(self, evidence_list: list[RetrievedEvidence]):
+    def _fit_budget(self, evidence_list: list[RetrievedEvidence], max_items: int | None = None):
         """按总预算挑选证据，返回 (保留的证据, 上下文文本, 统计)。
 
         按精排分数降序（rerank 已排好），装不下就停 —— 后面的分数更低，
@@ -449,12 +454,15 @@ class RagPipeline:
         而实际上第一条可能就是答案。
         """
         budget = getattr(self._config, "context_budget", 2600)
+        limit = max_items if max_items else len(evidence_list)
         kept: list[RetrievedEvidence] = []
         used = 0
         for ev in evidence_list:
+            if len(kept) >= limit:
+                break  # 条数上限（保护），不是目标
             cost = estimate_tokens(_render_evidence(ev, len(kept) + 1))
             if kept and used + cost > budget:
-                break
+                break  # 预算满（真正的限制）
             kept.append(ev)
             used += cost
 

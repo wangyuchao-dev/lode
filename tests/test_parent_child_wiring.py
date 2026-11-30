@@ -112,5 +112,61 @@ class TestDedupe(unittest.TestCase):
         self.assertEqual(len(RagPipeline._dedupe_by_parent(evs)), 2)
 
 
+class TestBudgetDrivenSelection(unittest.TestCase):
+    """条数由预算决定，top_k 只做上限保护"""
+
+    def _pipe(self, budget=2600):
+        cfg = QaConfig()
+        cfg.context_budget = budget
+        pipe = RagPipeline.__new__(RagPipeline)
+        pipe._config = cfg
+        return pipe
+
+    def _ev(self, chars, score=0.9, parent_id=None):
+        return RetrievedEvidence(
+            content="测" * chars, source="s.pdf", page=1, score=score, parent_id=parent_id
+        )
+
+    def test_budget_stops_before_max_items(self):
+        """父块很大时，预算先满，不会硬塞到 max_items"""
+        pipe = self._pipe(budget=2000)
+        evs = [self._ev(900, 0.9), self._ev(900, 0.8), self._ev(900, 0.7)]
+        kept, _, stats = pipe._fit_budget(evs, max_items=3)
+        self.assertLess(len(kept), 3, "两个 900 字父块就该撑满 2000 预算")
+        self.assertLessEqual(stats["used_tokens"], 2000)
+
+    def test_max_items_caps_small_chunks(self):
+        """小块文档：预算很宽裕，但条数不能无限涨"""
+        pipe = self._pipe(budget=100000)
+        evs = [self._ev(50, 0.9 - i * 0.01) for i in range(10)]
+        kept, _, _ = pipe._fit_budget(evs, max_items=3)
+        self.assertEqual(len(kept), 3)
+
+    def test_always_keeps_at_least_one(self):
+        """预算再小也要留一条 —— 全丢等于告诉用户「没有」"""
+        pipe = self._pipe(budget=10)
+        kept, _, _ = pipe._fit_budget([self._ev(900)], max_items=3)
+        self.assertEqual(len(kept), 1)
+
+
+class TestEvidenceRender(unittest.TestCase):
+    def test_includes_parent_title(self):
+        from querying.pipeline import _render_evidence
+
+        ev = RetrievedEvidence(
+            content="正文", source="a.pdf", page=2, score=0.9, parent_title="第四章 费用报销"
+        )
+        line = _render_evidence(ev, 1).split("\n")[0]
+        self.assertIn("第四章 费用报销", line)
+        self.assertIn("第3页", line)
+
+    def test_without_title_unchanged(self):
+        from querying.pipeline import _render_evidence
+
+        ev = RetrievedEvidence(content="正文", source="a.pdf", page=0, score=0.9)
+        line = _render_evidence(ev, 1).split("\n")[0]
+        self.assertEqual(line, "[证据1 | 来源：a.pdf | 第1页]")
+
+
 if __name__ == "__main__":
     unittest.main()
