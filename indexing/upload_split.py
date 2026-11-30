@@ -54,11 +54,124 @@ class PdfIngestor:
         documents, stats = clean_pages(documents)
         self.last_clean_stats = stats
 
+        # 大文档走父子分块：子块用于检索，父块用于喂模型。
+        # 小文档不走 —— 父块和 top-k 拼起来体量相近，多一层只会增加复杂度。
+        cfg = self._config
+        if getattr(cfg, "parent_child_enabled", True) and stats.get("kept_chars", 0) >= getattr(
+            cfg, "parent_child_min_chars", 5000
+        ):
+            return self._split_parent_child(documents), stats
+
         return self._split_documents(documents), stats
+
+    def _split_parent_child(self, documents: list[Document]) -> list[Document]:
+        """切父子块：子块入向量库，父块正文塞进子块 metadata。
+
+        为什么把父块正文冗余存进每条子块：检索时只需要一次 get 就拿到完整上下文，
+        不用再回查原文或维护第二张表。代价是每块多存 900 字 —— 相对向量本身的
+        6KB 不是瓶颈。
+
+        为什么保留页码：出处是这个系统的核心卖点。父子切分基于全文，
+        子块不带页码，用「子块开头在原文中的位置」反查一次即可。
+        """
+        from indexing.parent_child import ParentChildIndex
+
+        text_parts, offsets, pos = [], [], 0
+        for d in documents:
+            t = (d.page_content or "") + "\n"
+            offsets.append((pos, pos + len(t), (d.metadata or {}).get("page")))
+            text_parts.append(t)
+            pos += len(t)
+        full = "".join(text_parts)
+        source = (documents[0].metadata or {}).get("source", "Unknown") if documents else "Unknown"
+
+        def page_at(index: int):
+            for start, end, page in offsets:
+                if start <= index < end:
+                    return page
+            return None
+
+        idx = ParentChildIndex()
+        doc = idx.add("doc", full)
+        parents = {p.id: p for p in doc.parents}
+
+        out: list[Document] = []
+        for child in doc.children:
+            parent = parents.get(child.parent_id)
+            if not parent:
+                continue
+            hit = full.find(child.text[:40])
+            out.append(
+                Document(
+                    page_content=child.text,
+                    metadata={
+                        "source": source,
+                        "page": page_at(hit) if hit >= 0 else None,
+                        "parent_id": child.parent_id,
+                        "parent_text": parent.text,
+                        "parent_title": parent.title,
+                    },
+                )
+            )
+        return out
 
     # 递归分割器
     def _split_documents(self, documents: list[Document]) -> list[Document]:
-        """切分文档为文本块"""
+        """切分文档为文本块，并把过短的碎片处理掉。
+
+        为什么要单独处理短块：
+            按标点切分时，封面、页标题、章节标题会各自变成独立的块。
+            实测一份 3 页的制度文档，切出 8 块里有 1 块是 64 字的封面
+            （「企业知识库文档管理规范 / 内部规范 · 信息技术部归口管理 / 文件编号…」）。
+            这种块在向量空间里没有任何语义，却因为「字面上和标题相近」拿到
+            0.45 分，挤进上下文占位置 —— 它不可能回答问题，只会稀释注意力。
+
+        规则两条：
+            · 不足 30 字且不含数字 → 判定为纯标题，直接丢弃；
+            · 不足 80 字 → 与**同一页**的下一块合并（跨页合并会让出处页码指错）。
+        """
         chunks = self._splitter.split_documents(documents)
-        # 清洗后为空的块没必要入库：它在向量空间里会随机命中任何问题
-        return [c for c in chunks if (c.page_content or "").strip()]
+        chunks = [c for c in chunks if (c.page_content or "").strip()]
+        return self._merge_short_chunks(chunks)
+
+    @staticmethod
+    def _merge_short_chunks(chunks: list[Document]) -> list[Document]:
+        MIN_CHUNK = 80  # 低于这个长度视为碎片
+        DROP_BELOW = 30  # 低于这个长度且没有数字，视为纯标题
+
+        merged: list[Document] = []
+        for chunk in chunks:
+            text = chunk.page_content.strip()
+            page = (chunk.metadata or {}).get("page")
+
+            if len(text) < DROP_BELOW and not any(ch.isdigit() for ch in text):
+                continue  # 纯标题碎片，丢了不影响信息
+
+            # 封面特例：第一页的短块往往只写标题、编号、版本，没有完整句子。
+            # 它跨不到下一页（页码会错），留着又只会以低分挤进上下文，所以直接丢。
+            # 判据「不含句号」是为了不误伤真的从第一页开始的正文。
+            if page == 0 and len(text) < MIN_CHUNK and not any(p in text for p in "。！？"):
+                continue
+
+            # 上一块太短且同页 → 并进来，而不是各占一条
+            if (
+                merged
+                and len(merged[-1].page_content.strip()) < MIN_CHUNK
+                and (merged[-1].metadata or {}).get("page") == page
+            ):
+                merged[-1].page_content = merged[-1].page_content.rstrip() + "\n" + text
+                continue
+
+            merged.append(chunk)
+
+        # 末尾遗留的短块并入前一块，否则它自己会成为一个孤块
+        if len(merged) >= 2 and len(merged[-1].page_content.strip()) < MIN_CHUNK:
+            tail = merged.pop()
+            if (merged[-1].metadata or {}).get("page") == (tail.metadata or {}).get("page"):
+                merged[-1].page_content = (
+                    merged[-1].page_content.rstrip() + "\n" + tail.page_content.strip()
+                )
+            else:
+                merged.append(tail)  # 跨页就别合了，页码会错
+
+        return merged

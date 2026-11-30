@@ -4,6 +4,7 @@
 
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -14,6 +15,7 @@ from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
 from config.prompts import ANSWER_PROMPT
+from core.llm_trace import record, timed
 
 # 职责：基于检索到的上下文，生成最终答案（带引用标注）
 
@@ -22,6 +24,8 @@ class AnswerGenerator:
     """答案生成器：根据问题、对话历史、检索上下文生成答案"""
 
     def __init__(self, llm: ChatTongyi):
+        # 记账要用模型名做维度；ChatTongyi 的属性名在不同版本间变过，兜底取
+        self.__model = getattr(llm, "model_name", None) or getattr(llm, "model", "unknown")
         prompt = ChatPromptTemplate.from_messages(
             [
                 ("system", ANSWER_PROMPT),
@@ -42,7 +46,12 @@ class AnswerGenerator:
         :param skills: 命中技能的操作指引（空串表示没有命中技能）
         :return: 答案字符串
         """
-        return self.__llm.invoke(self._payload(question, chat_history, context, skills))
+        payload = self._payload(question, chat_history, context, skills)
+        prompt_chars = len(question) + len(context or "") + len(skills or "")
+        with timed("answer", self.__model, prompt_chars) as t:
+            out = self.__llm.invoke(payload)
+            t["output_chars"] = len(out or "")
+        return out
 
     def stream(
         self, question: str, chat_history: list[BaseMessage], context: str, skills: str = ""
@@ -53,9 +62,24 @@ class AnswerGenerator:
         用的是 LangChain 链自带的 .stream()：模型侧本来就是流式返回的，
         以前用 .invoke() 只是把它攒成一个字符串再吐出来，白等了首字延迟。
         """
-        for chunk in self.__llm.stream(self._payload(question, chat_history, context, skills)):
-            if chunk:
-                yield chunk
+        payload = self._payload(question, chat_history, context, skills)
+        prompt_chars = len(question) + len(context or "") + len(skills or "")
+        # 流式：整段跑完才算一次调用，所以用 try/finally 包住生成器
+        total = 0
+        started = time.perf_counter()
+        try:
+            for chunk in self.__llm.stream(payload):
+                if chunk:
+                    total += len(chunk)
+                    yield chunk
+        finally:
+            record(
+                step="answer_stream",
+                model=self.__model,
+                started_at=started,
+                prompt_chars=prompt_chars,
+                output_chars=total,
+            )
 
     @staticmethod
     def _payload(

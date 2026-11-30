@@ -10,7 +10,7 @@
 
 import os
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
 from api.deps import get_config
@@ -48,3 +48,15 @@ def ready():
 @router.get("/version", summary="版本")
 def version():
     return {"name": "zhiyuan", "version": __version__}
+
+
+@router.get("/stats/llm", summary="LLM 调用统计")
+def llm_stats(days: int = Query(7, ge=1, le=90)):
+    """按步骤汇总最近 N 天的模型调用：次数、失败、平均与 P95 延迟、字符量。
+
+    只看耗时不够 —— 失败率在涨说明模型侧出问题了，prompt 字符数在涨说明
+    上下文预算失效了。三个信号一起看才知道该调哪里。
+    """
+    from core.store import get_store
+
+    return get_store().llm_stats(days)

@@ -37,6 +37,40 @@ class VectorStoreManager:
             except Exception:
                 return 0
 
+    def list_chunks(self, file_hash: str, limit: int = 100, offset: int = 0) -> dict:
+        """列出某份文档的切分块（只读）。
+
+        为什么要这个接口：FastGPT 这类平台都能逐条看 chunk。
+        答不出时最常问的两个问题是「切分是不是把答案切断了」和
+        「检索到底有没有命中这条」—— 没有这个口子只能靠猜和翻日志。
+
+        注意：这里不重建集合，取不到就返回空，避免「查一下反而建了个空库」。
+        """
+        vs = self.load_or_build(file_hash, chunks=None)
+        total = self._count(vs)
+        if total == 0:
+            return {"file_hash": file_hash, "total": 0, "offset": offset, "items": []}
+
+        data = vs.get(include=["documents", "metadatas"], limit=limit, offset=offset)
+        items = []
+        for i, text in enumerate(data.get("documents") or []):
+            meta = (data.get("metadatas") or [{}] * len(data["documents"]))[i] or {}
+            items.append(
+                {
+                    "id": (data.get("ids") or [""] * len(data["documents"]))[i],
+                    "chars": len(text or ""),
+                    "page": meta.get("page"),
+                    "source": meta.get("source"),
+                    "text": text or "",
+                }
+            )
+        return {
+            "file_hash": file_hash,
+            "total": total,
+            "offset": offset,
+            "items": items,
+        }
+
     def load_or_build(self, file_hash: str, chunks: list[Document] | None = None) -> Chroma:
         """取集合：有数据直接复用；为空且给了 chunks 就建；为空又没 chunks 按空库返回"""
         persist_dir = str(self._persist_dir)

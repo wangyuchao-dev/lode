@@ -9,17 +9,10 @@
 把几十页制度 PDF 变成「问一句话、答案带出处」的知识库。
 核心不是把文档塞进向量库，而是**把检索做准**：意图先分流、双路召回、按名次融合、精排压噪、阈值兜底，每一步的收益都用同一套 34 题评测集量化过。
 
-```
-文档上传 → 切分 → 向量入库（cosine）
-    ↓
-提问 → 意图识别（规则快判优先）→ 查询改写（按需）
-    ↓
-双路召回：稠密向量 + BM25  →  RRF 按名次融合（0.7 / 0.3）
-    ↓
-精排（qwen3-rerank）→ 相关性阈值 0.3 → 拼上下文
-    ↓
-生成答案（标注出处条款）→ SSE 流式返回
-```
+[![知渊架构图：上传建库 + 双路召回 → RRF → 精排 → 阈值 → 预算装配 → 生成 → 硬校验](docs/archify/zhiyuan-architecture.png)](https://htmlpreview.github.io/?https://github.com/wangyuchao-dev/zhiyuan/blob/develop/docs/archify/zhiyuan-architecture.html)
+
+> **点图进在线交互版** —— 鼠标拖拽画布、点任意节点看上下游链路、按 `/` 搜节点、按 `F` 进演示模式、右上角可导出 SVG / PNG。
+> 图不是手绘的，是从 [docs/archify/zhiyuan-architecture.json](docs/archify/zhiyuan-architecture.json) 这份结构化描述渲染出来的（archify，单文件离线 HTML，无外部依赖）。
 
 ## 效果
 
@@ -149,6 +142,213 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1
 | `/api/version` | 跑的是哪个版本 | — |
 
 `/api/ready` 只检查必要条件（Key 是否配、向量库目录是否在），**不真的调一次模型** —— 它会被每几秒打一次，调模型既费钱又会被限流。
+
+## 上生产：从「能跑」到「能扛」
+
+这一节是给部署的人看的。默认配置只适合本机调试，对外提供服务前必须改四处。
+
+### 1. 四个必改的开关
+
+| 环境变量 | 作用 | 不配的后果 |
+|---|---|---|
+| `API_KEY` | 接口鉴权（Bearer 或 X-API-Key） | 生产环境**直接拒绝启动** |
+| `CORS_ORIGINS` | 允许的跨源，逗号分隔 | 生产环境填 `*` 会**拒绝启动** |
+| `RATE_LIMIT_PER_MINUTE` | 每客户端每分钟上限，0 关闭 | 一个 for 循环能刷完当天模型额度 |
+| `MAX_UPLOAD_MB` | 单文件上限 | 一个 2G 文件能打满磁盘与内存 |
+
+生成密钥：
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+启动时会自检（`core/config_check.py`）：生产环境缺 Key、Key 短于 16 位、CORS 为 `*`，都**拒绝启动**并打印原因。
+开发环境缺 Key 只告警 —— 留一个能起来的空壳，便于先确认端口和健康检查，再去配 Key。
+
+### 2. 调接口要带凭证
+
+```bash
+curl -H "Authorization: Bearer $API_KEY" http://127.0.0.1:8000/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"session_id":"s1","question":"审计日志要保留多久"}'
+```
+
+不需要凭证的只有 `/api/health`、`/api/ready`、`/api/version`、`/metrics` 和前端静态页。
+这几个必须公开：编排要靠健康检查判活，Prometheus 要从内网直接抓。
+
+### 3. 限流按客户端分桶
+
+令牌桶，不是固定窗口 —— 固定窗口在边界会放过两倍流量。
+`/api/chat` 一次算 3 个令牌（它触发检索 + 生成），其余接口算 1 个。
+超限返回 `429` 并带 `Retry-After`，日志里记 `rate_limited` 指标。
+
+单进程内存计数：多副本时每个副本各限各的，总速率约等于副本数 × 限值。
+要全局精确限流得上 Redis（`INCR` + `EXPIRE`），这一版留了扩展点没做。
+
+### 4. 指标在 `/metrics`
+
+Prometheus 文本格式，无需额外依赖：
+
+```
+zy_http_requests_total{method,path,status}      请求数
+zy_http_request_duration_seconds{path}          耗时直方图
+zy_events_total{kind}                           cache_hit / cache_miss / relaxed / rate_limited / ingest_rejected
+zy_uptime_seconds                               进程运行时长
+```
+
+`path` 会做归一化（长 id 抹成 `{id}`），否则每来一个文档就多一条时间序列，Prometheus 会被打挂。
+
+抓取配置：
+
+```yaml
+scrape_configs:
+  - job_name: zhiyuan
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["10.0.0.12:8000"]
+```
+
+建议的三条告警：5xx 比例 > 1%、P95 > 5s、`zy_events_total{kind="relaxed"}` 持续增长
+（后者说明相关性阈值定高了，降级在频繁救场）。
+
+### 5. 压测结果（单实例，本机）
+
+| 接口 | 并发 | 总请求 | QPS | P95 | 备注 |
+|---|---|---|---|---|---|
+| `GET /api/health` | 20 | 300 | 833 | 60 ms | 纯框架路径 |
+| `GET /api/health` | 50 | 500 | 1038 | 59 ms | 并发翻倍，QPS 仍在线性区 |
+| `GET /api/documents` | 20 | 200 | 616 | 102 ms | 含鉴权 + 查会话绑定 |
+| `POST /api/chat` | 5 | 10 | — | ≈ 1.8 s | 受模型生成限制，见下 |
+
+复现：`python scripts/loadtest.py --path /api/health --concurrency 50 --requests 500`
+
+**结论：框架不是瓶颈，模型调用才是。** 轻接口单实例能到 1000 QPS，
+而问答一次要 1.7 s —— 单实例的问答容量 ≈ 线程池 40 / 1.7 s ≈ **23 QPS**。
+
+### 6. 扩容路径
+
+问答接口是同步函数，FastAPI 会放到线程池执行（不阻塞事件循环），所以单实例并发上限取决于线程池大小。
+往上走的顺序：
+
+1. **先加副本**（`--workers 2` 或多容器），配合 Redis 共享检索缓存；
+2. **把文档绑定从进程内存挪到库里** —— 现在 `_session_docs` 在进程内，多 worker 下同一会话的两次请求可能落到不同进程，第二次就找不到文档了。这是当前版本上多副本的**硬前提**；
+3. 读多写少的场景可以把 `/api/documents` 的结果缓存一层；
+4. 真到模型侧成瓶颈，再考虑请求队列 + 异步任务（上传建库本来就适合异步化）。
+
+### 7. 优雅停机
+
+收到 `SIGTERM` 后：停止接新连接 → 等进行中的请求结束（默认 20 s）→ 退出。
+SSE 长连接会被这个时间兜住，不会在部署时被硬切断。
+容器里要给足时间：K8s 的 `terminationGracePeriodSeconds` 必须大于这个值，否则会被 SIGKILL。
+
+### 8. 建库走异步（大文档必开）
+
+同步上传的问题是反直觉的：一份 50 页 PDF 要建库 20–60 秒，网关 60 秒超时先返回 504，
+而**后台其实已经把库建好了**。用户看到失败、重新上传，你告诉他其实成功了 ——
+这是最难解释的一种故障。
+
+加 `?async=true` 走异步：
+
+```bash
+# 1) 上传，立刻返回 202 + task_id（实测 35 ms，同步要 2.7 s）
+curl -X POST "http://127.0.0.1:8000/api/documents?async=true&session_id=s1" \
+  -H "Authorization: Bearer $API_KEY" \
+  -F "file=@samples/04-带页眉页脚的采购报销办法.pdf"
+# → {"task_id":"374e8576...","status":"pending","poll":"/api/tasks/374e8576..."}
+
+# 2) 轮询
+curl -H "Authorization: Bearer $API_KEY" http://127.0.0.1:8000/api/tasks/374e8576...
+# → {"status":"succeeded","result":{"file_hash":"...","bound_to":"s1"}}
+```
+
+状态流转：`pending → running → succeeded / failed / interrupted`。
+`interrupted` 是进程重启留下的任务 —— 明确告诉客户端「这个任务没了，请重传」，
+而不是让它永远等一个不会再完成的任务。
+
+建库并发度默认 2。开到 8 不会更快：embedding 接口会限流，问答线程也会被饿死。
+
+### 9. 模型调用能看到花在哪
+
+```bash
+curl -H "Authorization: Bearer $API_KEY" "http://127.0.0.1:8000/api/stats/llm?days=7"
+```
+
+按步骤（`intent` / `rewrite` / `answer` / `answer_stream`）给出调用次数、失败数、
+平均与 P95 延迟、输入输出字符数。三个信号各有含义：
+
+- **失败率在涨** → 模型侧出问题，不是你的代码
+- **prompt 字符数在涨** → 上下文预算失效，答案会越来越贵
+- **P95 远高于平均** → 有慢请求在拖尾，通常是长文档检索
+
+记字符不记 token：token 依赖具体分词器，本地估的和账单上的数对不上，
+写出来会让人误以为是成本数据。
+
+### 10. 答不出的时候，先看这两个接口
+
+```bash
+# 它到底被切成了什么
+curl -H "Authorization: Bearer $API_KEY" \
+  "http://127.0.0.1:8000/api/documents/<file_hash>/chunks?limit=20"
+
+# 检索的每个候选：进上下文的 vs 被阈值挡掉的
+curl -X POST -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"question":"审计日志保留多久","file_hashes":["<file_hash>"],"top_k":3}' \
+  http://127.0.0.1:8000/api/search
+```
+
+`/api/search` 把 `kept` 和 `dropped` 分开返回，这个区分决定了排查方向：
+
+| 现象 | 结论 |
+|---|---|
+| `dropped` 里根本没有正确片段 | 召回或切分有问题 —— 去看 chunks |
+| `dropped` 里有、只是分数不够 | 阈值定高了 —— 调 `MIN_SCORE` |
+| 一条都没有 | 文档里确实没写，系统答「未找到」是对的 |
+
+这两个接口不调生成模型，调试不花钱。
+
+**它们上线第一天就抓到一个真问题**：3 页的制度文档切出 8 块，其中 1 块是 64 字的封面
+（标题 + 文档编号 + 版本），以 0.451 分混进上下文 —— 它不可能回答问题，只会稀释注意力。
+修完 01 文档变成 7 块、最短块 152 字，top1 从 0.851 升到 0.872。
+
+## 父子分块：什么时候真的有用
+
+这个功能在仓库里挂了很久「已实现未启用」，因为 3 页文档上它毫无区别。
+用一份 7000 字、10 章的制度汇编测过边界之后，才敢打开。
+
+**结论：它在「答案跨多个小节、且落在同一章内」时才赢，不是文档一大就赢。**
+
+同一道题（报销要走哪些环节、每级谁审批、多久拿到钱——答案分散在 4.2 申请、4.3 审批、4.4 支付）：
+
+| 方案 | 检索条数 | 上下文 | 覆盖 |
+|---|---|---|---|
+| 普通切分 k=1 | 1 | 260 字 | 1/3 |
+| 普通切分 k=2 | 2 | 518 字 | 2/3 |
+| 普通切分 k=4 | 4 | 976 字 | 2/3 |
+| 父子分块 | 1 | 926 字 | 3/3 |
+
+注意最后两行：**普通切分堆到 4 条，上下文反而比父块还多，却仍然覆盖不全。**
+因为它召回的是「和问题相似的片段」，不是「同一章节的内容」——4.2 和 4.4 在语义上并不相似。
+父子分块靠「子块精准命中 + 回溯整章」解决的是这个问题，不是「上下文不够大」。
+
+### 运行规则
+
+- 文档 **≥5000 字**才启用（`parent_child_min_chars`），小文档走普通切分，行为不变
+- 父块按**章**切（「第X章」「一、」），不按小节 —— 按小节切就救不了跨节问题
+- 检索用子块（220 字，精度高），精排后按 `parent_id` 去重，喂模型时换成父块（约 900 字）
+- 父块占预算多，2600 token 一轮只装得下 1–2 个，这是有意的取舍
+- **条数由预算决定，不是由 top_k 决定**：`rerank_candidate_n=8` 是候选池，
+  `rerank_top_n=3` 只是上限保护。装几条取决于每块多大 —— 写死条数会让
+  「3 条」对父块来说变成空承诺（一个父块 926 字，三个就超预算了）
+
+想让两个都跑一遍对比，`python scripts/loadtest.py` 之外还可以直接看：
+
+```bash
+curl -X POST -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"question":"报销要走哪些环节","file_hashes":["<hash>"],"top_k":3}' \
+  http://127.0.0.1:8000/api/search
+```
+
+返回里每条证据会带 `parent_title`，一眼能看出它展开到哪一章。
 
 ## 主链路：一次问答经过哪些环节
 

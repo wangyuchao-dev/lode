@@ -76,3 +76,12 @@ def get_ingestor() -> IndexingPipeline:
         except Exception as exc:
             raise _wrap(exc, "建库流水线 ") from exc
     return _ingestor
+
+
+def get_pipeline():
+    """复用 Agent 内部那一条检索流水线。
+
+    不新建实例：RagPipeline 的构造会初始化 embedding 与精排客户端，
+    单独再造一份等于把模型连接开两遍，检索调试接口用一次就付一次钱。
+    """
+    return get_agent()._rag

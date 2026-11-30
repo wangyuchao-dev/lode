@@ -50,7 +50,12 @@ class QaConfig:
     # 实测 0.7/0.3 比等权好 —— 员工手册从 7/9 恢复到 8/9，技术手册保持 8/8
     dense_weight: float = 0.7
     bm25_weight: float = 0.3
-    rerank_top_n: int = 3  # 精排后保留条数
+    rerank_top_n: int = 3  # 最终条数上限（保护用，不是目标值）
+    # 精排候选池。最终能装几条由上下文预算决定，不是由这个数决定 ——
+    # 参考 LightRAG 的做法：只设总预算，用预算倒推条数。
+    # 两套独立限制（top_k 和 budget）会打架：父子分块后一个父块 926 字，
+    # top_k=3 想装 3 个必然超预算，用户看到的「3 条」永远落空。
+    rerank_candidate_n: int = 8
     # 相关性下限。低于它的片段直接丢弃。
     # 0.3 实测几乎不过滤任何东西（20 道静态题 0 道为空），所以提到 0.45：
     # 宁可少给几条高置信证据，也不想把 0.32 这种半相关的塞进上下文。
@@ -64,6 +69,28 @@ class QaConfig:
     # 留着开关是因为它的收益和语料强相关：当前 3 份短文档上，
     # 被救回的题本来就没有答案，收益观测不到；换成几万字的长文档才会体现。
     enable_relaxed: bool = True
+
+    # ===== 父子分块 =====
+    # 文档超过这个字数才启用「子块检索 + 父块喂模型」。
+    # 阈值来自实测：3 页的文档用不用它答案完全一样，只多一层复杂度；
+    # 7000 字、有章节结构的文档上，它用 1 条检索就拿到整章上下文，
+    # 而普通切分堆到 4 条仍覆盖不全。
+    parent_child_min_chars: int = 5000
+    parent_child_enabled: bool = True
+
+    # ===== 生产运行 =====
+    # 接口鉴权。空字符串表示不校验（只允许在开发环境这样）。
+    # 生产必须设置，且长度不少于 16 —— 短密钥等于没有。
+    api_key: str = ""
+    # 允许的跨源，逗号分隔。生产不能用 *（浏览器会把任何站点都放进来）
+    cors_origins: str = "*"
+    # 每客户端每分钟请求上限（按 API Key 或 IP 计），0 表示关闭。
+    # 主要保护 /api/chat 这类会触发模型调用的接口 —— 一次调用就是真金白银。
+    rate_limit_per_minute: int = 60
+    # 单个上传文件上限（MB）。FastAPI 默认不限制，一个 2G 的文件能打满内存。
+    max_upload_mb: int = 30
+    # 优雅停机等待秒数：收到 SIGTERM 后等正在处理的请求结束再退出
+    graceful_shutdown_seconds: int = 20
 
     # ===== 记忆 =====
     history_limit: int = 6  # 喂给模型的最近消息条数
@@ -105,7 +132,27 @@ class QaConfig:
             if raw:
                 setattr(cfg, name.lower(), cast(raw))
 
+        # 生产运行参数：一律从环境变量读，不写进代码
+        cfg.api_key = os.getenv("API_KEY", cfg.api_key).strip()
+        cfg.cors_origins = os.getenv("CORS_ORIGINS", cfg.cors_origins).strip()
+        for name, cast in (
+            ("RATE_LIMIT_PER_MINUTE", int),
+            ("MAX_UPLOAD_MB", int),
+            ("GRACEFUL_SHUTDOWN_SECONDS", int),
+        ):
+            raw = os.getenv(name)
+            if raw:
+                setattr(cfg, name.lower(), cast(raw))
+
         return cfg
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        """把逗号分隔的字符串拆成列表；* 单独处理。"""
+        raw = (self.cors_origins or "").strip()
+        if not raw or raw == "*":
+            return ["*"]
+        return [x.strip() for x in raw.split(",") if x.strip()]
 
     @property
     def is_production(self) -> bool:
