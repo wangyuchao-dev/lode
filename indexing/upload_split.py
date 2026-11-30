@@ -54,7 +54,66 @@ class PdfIngestor:
         documents, stats = clean_pages(documents)
         self.last_clean_stats = stats
 
+        # 大文档走父子分块：子块用于检索，父块用于喂模型。
+        # 小文档不走 —— 父块和 top-k 拼起来体量相近，多一层只会增加复杂度。
+        cfg = self._config
+        if getattr(cfg, "parent_child_enabled", True) and stats.get("kept_chars", 0) >= getattr(
+            cfg, "parent_child_min_chars", 5000
+        ):
+            return self._split_parent_child(documents), stats
+
         return self._split_documents(documents), stats
+
+    def _split_parent_child(self, documents: list[Document]) -> list[Document]:
+        """切父子块：子块入向量库，父块正文塞进子块 metadata。
+
+        为什么把父块正文冗余存进每条子块：检索时只需要一次 get 就拿到完整上下文，
+        不用再回查原文或维护第二张表。代价是每块多存 900 字 —— 相对向量本身的
+        6KB 不是瓶颈。
+
+        为什么保留页码：出处是这个系统的核心卖点。父子切分基于全文，
+        子块不带页码，用「子块开头在原文中的位置」反查一次即可。
+        """
+        from indexing.parent_child import ParentChildIndex
+
+        text_parts, offsets, pos = [], [], 0
+        for d in documents:
+            t = (d.page_content or "") + "\n"
+            offsets.append((pos, pos + len(t), (d.metadata or {}).get("page")))
+            text_parts.append(t)
+            pos += len(t)
+        full = "".join(text_parts)
+        source = (documents[0].metadata or {}).get("source", "Unknown") if documents else "Unknown"
+
+        def page_at(index: int):
+            for start, end, page in offsets:
+                if start <= index < end:
+                    return page
+            return None
+
+        idx = ParentChildIndex()
+        doc = idx.add("doc", full)
+        parents = {p.id: p for p in doc.parents}
+
+        out: list[Document] = []
+        for child in doc.children:
+            parent = parents.get(child.parent_id)
+            if not parent:
+                continue
+            hit = full.find(child.text[:40])
+            out.append(
+                Document(
+                    page_content=child.text,
+                    metadata={
+                        "source": source,
+                        "page": page_at(hit) if hit >= 0 else None,
+                        "parent_id": child.parent_id,
+                        "parent_text": parent.text,
+                        "parent_title": parent.title,
+                    },
+                )
+            )
+        return out
 
     # 递归分割器
     def _split_documents(self, documents: list[Document]) -> list[Document]:

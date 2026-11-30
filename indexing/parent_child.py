@@ -37,7 +37,20 @@ except ImportError:  # pragma: no cover
         return len(text or "")
 
 
-_HEADING = re.compile(r"^(#{1,3})\s+(.+)$", re.M)
+# 标题识别：只认**一级结构**，不认小节。
+#   markdown 的 # / ##、中文的「第X章」「一、」— 这些才是父块边界。
+#   「4.2 报销申请」这类二级小节**不算**父块边界：父块要装得下一个问题的完整答案，
+#   把 4.2 申请、4.3 审批各切一个父块，问「报销流程」时回溯到哪个都不够。
+#
+# 为什么不要求行首：PDF 提取出来的章标题经常和上一段黏在同一行
+# （实测「布之日起施行。第一章 总则」），用 ^ 锚点会一条都匹配不到。
+# 改成「前面是句号/问号/感叹号/换行」——这样正文里「参照相关章节执行」不会被误判。
+_HEADING = re.compile(
+    r"(?:^#{1,3}\s+.+"
+    r"|(?<=[。！？\n])第[一二三四五六七八九十百]+章[\s　][^\n]{2,30}"
+    r"|(?<=[。！？\n])[一二三四五六七八九十]+、[^\n]{2,30})",
+    re.M,
+)
 _SENT = re.compile(r"[^。！？!?\n]+[。！？!?]?")
 
 
@@ -85,7 +98,14 @@ def split_parents(doc_id: str, text: str, max_tokens: int = 900) -> list[Parent]
     if not text:
         return []
 
-    marks = [(m.start(), m.group(2).strip()) for m in _HEADING.finditer(text)]
+    # 整行当标题；过滤掉含句号或过长的行 —— 正文里「1. 5 分钟内完成…」
+    # 这类编号列表会被正则误判成标题，靠这两条兜住。
+    marks = []
+    for m in _HEADING.finditer(text):
+        line = m.group(0).strip()
+        if len(line) > 40 or "。" in line:
+            continue
+        marks.append((m.start(), line))
     blocks: list[tuple] = []
     if not marks:
         blocks = [("正文", text)]

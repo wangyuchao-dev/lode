@@ -305,6 +305,10 @@ class RagPipeline:
             final_top_n=top_k,
         )
 
+        # 4.1 父子分块去重：命中的是子块，喂的是父块。同一章命中三块时，
+        # 三份同样的父块正文只会重复占预算 —— 留分最高的那条即可。
+        evidence_list = self._dedupe_by_parent(evidence_list)
+
         # 4.2 阈值降级：正常阈值下一条都不剩时，看最高分够不够放宽的资格
         evidence_list, relaxed = self._relax_if_empty(evidence_list)
 
@@ -370,6 +374,23 @@ class RagPipeline:
             "kept": [brief(d, s) for d, s in ranked[:kept_n]],
             "dropped": [brief(d, s) for d, s in ranked[kept_n:]],
         }
+
+    @staticmethod
+    def _dedupe_by_parent(evidence_list: list[RetrievedEvidence]) -> list[RetrievedEvidence]:
+        """按 parent_id 去重，保留首次出现（精排已按分数降序）。
+
+        没有 parent_id 的（小文档走普通切分）原样保留，行为不变。
+        """
+        seen: set[str] = set()
+        out: list[RetrievedEvidence] = []
+        for ev in evidence_list:
+            pid = getattr(ev, "parent_id", None)
+            if pid:
+                if pid in seen:
+                    continue
+                seen.add(pid)
+            out.append(ev)
+        return out
 
     def _relax_if_empty(self, evidence_list: list[RetrievedEvidence]):
         """正常阈值下一条证据都不剩时，用降级阈值再挑一次（只挑 top-1）。

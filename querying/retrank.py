@@ -27,6 +27,10 @@ class RetrievedEvidence:
     source: str  # 证据来源
     page: int | None  # 证据所在页码（0-based）
     score: float  # 证据相关性分数
+    # 父子分块：命中的是子块，喂给模型的是它所属的父块。
+    # 带上 id 是为了去重 —— 同一章命中三块时只留一份上下文。
+    parent_id: str | None = None
+    parent_title: str | None = None
 
 
 class RerankPipeline:
@@ -112,11 +116,15 @@ class RerankPipeline:
         evidence_list, context_lines = [], []
         for idx, (doc, score) in enumerate(items, 1):
             meta = doc.metadata or {}
+            # 父子分块：用父块正文替换子块。检索靠子块（精准），喂模型靠父块（完整）——
+            # 这是父子分块的全部意义，替换必须发生在打分之后，否则精排会对着长文打分。
             ev = RetrievedEvidence(
-                content=doc.page_content,
+                content=meta.get("parent_text") or doc.page_content,
                 source=meta.get("source", "Unknown"),
                 page=meta.get("page"),
                 score=float(score) if score is not None else 0.0,
+                parent_id=meta.get("parent_id"),
+                parent_title=meta.get("parent_title"),
             )
             evidence_list.append(ev)
             if ev.content:
