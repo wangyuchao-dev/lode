@@ -101,8 +101,10 @@ class TestTaskRunner(_TmpStore):
         runner = TaskRunner(self.store, max_workers=1)
         try:
             task_id = runner.submit("ingest", {"n": 1}, lambda p: {"doubled": p["n"] * 2})
-            # 提交后立刻能查到（此时可能还是 pending/running）
-            self.assertIn(runner.get(task_id)["status"], {"pending", "running"})
+            # 提交后立刻能查到这条记录。这里**不能**断言「一定还没结束」——
+            # 任务体是个乘法，线程可能在 submit 返回前就跑完了；全量跑时机器负载
+            # 不同，这条断言会间歇性失败（本地单跑通过、CI 偶发挂的就是它）。
+            self.assertIn(runner.get(task_id)["status"], {"pending", "running", "succeeded"})
             done = self._wait(runner, task_id)
             self.assertEqual(done["status"], "succeeded")
             self.assertEqual(done["result"]["doubled"], 2)

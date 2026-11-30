@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import io
 import sys
 
 OLD = "readerPaused = readStored() !== 'live';"
@@ -25,14 +24,16 @@ NEW = (
 
 
 def patch(path: str) -> int:
-    s = io.open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as f:
+        s = f.read()
     if NEW in s:
         print(f"已打过补丁，跳过：{path}")
         return 0
     if s.count(OLD) != 1:
         print(f"未找到唯一匹配（命中 {s.count(OLD)} 次），未改动：{path}")
         return 1
-    io.open(path, "w", encoding="utf-8").write(s.replace(OLD, NEW, 1))
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(s.replace(OLD, NEW, 1))
     print(f"已改为默认静态：{path}")
     return 0
 
