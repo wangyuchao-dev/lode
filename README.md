@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/wangyuchao-dev/zhiyuan/actions/workflows/ci.yml/badge.svg)](https://github.com/wangyuchao-dev/zhiyuan/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
-![Tests](https://img.shields.io/badge/tests-188-brightgreen)
-![Coverage](https://img.shields.io/badge/coverage-76%25-brightgreen)
+![Tests](https://img.shields.io/badge/tests-213-brightgreen)
+![Coverage](https://img.shields.io/badge/coverage-78%25-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 把几十页制度 PDF 变成「问一句话、答案带出处」的知识库。
@@ -97,6 +97,25 @@ hotfix/xxx ───┘         (CI)     (CI)    (CI + 打 tag 出镜像)
 
 提交信息用 Conventional Commits（`feat` / `fix` / `refactor` / `docs` / `ci` …），正文写**为什么**。
 细节见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+### 依赖锁定
+
+`requirements.txt` 是**区间**（`fastapi>=0.110`），`requirements.lock` 是**精确版本**
+（由 uv 编译生成，`--universal` 保证 Linux 和 Windows 解析一致）。
+
+| 场景 | 装什么 | 为什么 |
+|---|---|---|
+| 本地开发 | `requirements-dev.txt` | 区间，方便升级 |
+| CI / 部署 | `requirements-dev.lock` | 精确，保证「装的和测的是同一套」 |
+
+两个都要的理由：区间会漂。同一份代码今天装 FastAPI 0.110、下个月装 0.120，
+出了问题无法复现 —— **「本机过了 CI 挂」多半就是这么来的**。
+
+更新依赖时改 `requirements.txt` 再重新编译，不要手改 lock：
+
+```bash
+uv pip compile requirements-dev.txt -o requirements-dev.lock --universal --python-version 3.12
+```
 
 ### CI 与质量门槛
 
@@ -309,6 +328,71 @@ curl -X POST -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/j
 **它们上线第一天就抓到一个真问题**：3 页的制度文档切出 8 块，其中 1 块是 64 字的封面
 （标题 + 文档编号 + 版本），以 0.451 分混进上下文 —— 它不可能回答问题，只会稀释注意力。
 修完 01 文档变成 7 块、最短块 152 字，top1 从 0.851 升到 0.872。
+
+### 11. 链路追踪：一次请求拆到每一段
+
+前两节给的是「整体」和「模型调用」，中间那段一直是黑的：一次问答 3 秒，
+到底花在召回、融合、精排还是装配上？以前只能翻日志按时间戳手工拼。
+
+打开追踪后，一次问答是一个 trace，每段一个 span：
+
+```
+chat              3157.5ms  ← 根
+├─ retrieve.recall  517.9ms  documents=1 k=8 hits=9
+├─ retrieve.fuse      0.0ms  per_doc=1 merged=9        （单文档不融合，所以是 0）
+├─ retrieve.rerank  160.8ms  candidates=9 → kept=4
+└─ retrieve.budget    0.0ms  2 条 / 1521 tokens
+```
+
+这张表直接说明：**生成占了 2.4 秒，检索只占 0.68 秒**。所以优化顺序是先减少模型调用
+（规则快判意图、按需改写），而不是先优化检索 —— 检索侧再怎么优化，上限也就几百毫秒。
+
+开启方式（默认关闭，关着时 `span()` 是 no-op，几乎零开销）：
+
+```bash
+# 打到 stderr，本地看链路用，不需要 collector
+ENABLE_TRACING=1 uvicorn api.main:app
+
+# 发到 OTLP 端点，接 Jaeger / Tempo / Langfuse
+ENABLE_TRACING=1 OTEL_EXPORTER=otlp OTEL_ENDPOINT=http://127.0.0.1:4318/v1/traces uvicorn api.main:app
+```
+
+**属性里不记问题原文**，只记 `zy.session`、`zy.question_chars`、`zy.intent` 这类元信息 ——
+企业知识库的提问内容本身可能就是敏感信息，追踪面板通常比业务库的访问控制更松。
+
+三种观测手段的分工：
+
+| 手段 | 回答的问题 | 存储 |
+|---|---|---|
+| `/metrics` | 整体怎么样（QPS、错误率、缓存命中、降级次数） | Prometheus |
+| `llm_trace` 表 | 模型调用花了多少（每步耗时、输入输出字符数） | SQLite |
+| trace | **这一次**慢在哪一段 | 控制台 / OTLP |
+
+### 12. 评测进 CI：不只看「跑通」，还看「有效」
+
+`eval/` 有一套 39 条用例、四类套件（静态 / 动态 / 安全 / 故障注入）的评测。
+以前只在本地手动跑 —— 改了检索参数，只有自己记得去跑，**回归靠自觉**。
+
+现在 CI 里跑 `--adapter mock`：不联网、不花钱、结果由 hash 派生所以可复现。
+它验的不是「效果好不好」，而是「评测链路还能不能分辨好坏」。
+
+而且不止跑一遍，还有门禁（`eval/gate.py`）断言六件事：
+
+```
+✓ 用例数完整: 39 条（少了通常是数据集被误删）
+✓ 非故障用例无异常: 100%（34 条；有异常说明链路真的坏了）
+✓ 任务成功率: 79.4%（基线 ≥75%）
+✓ 证据支撑度: 0.61（基线 ≥0.5）
+✓ 检索 recall@3: 0.82（基线 ≥0.7）
+✓ 提示词指纹有效: f2f1a2423b9f
+```
+
+为什么要门禁：**评测跑通 ≠ 评测有效**。适配器退化成「永远答对」、数据集被删一半、
+判定函数写错，都会让流水线全绿而实际什么都没验。
+
+最后那行「提示词指纹」是另一件事：`prompts.py` 的内容哈希写进每份结果，
+这样「91.2% 那次用的是哪版提示词」能答出来。没有它，改了措辞之后效果变差，
+回滚时只能对着时间戳猜。
 
 ## 父子分块：什么时候真的有用
 

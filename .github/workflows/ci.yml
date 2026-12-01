@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path: requirements-dev.lock
 
       - name: 安装 ruff
         run: pip install "ruff>=0.6"
@@ -48,12 +48,15 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path: requirements-dev.lock
 
-      - name: 安装依赖
+      # 装锁定版本而不是 requirements.txt 的区间：
+      # requirements.txt 写的是 >=，同一份代码今天和明天可能装到两个版本，
+      # 出了问题没法复现。「本机过了 CI 挂」多半就是这么来的。
+      - name: 安装依赖（锁定版本）
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+          pip install -r requirements-dev.lock
 
       # 单元测试全部离线：不调模型、不连数据库、不需要 API Key。
       # 一旦某天测试开始依赖外部服务，这一步就会在 CI 上暴露出来。
@@ -87,3 +90,44 @@ jobs:
           tags: zhiyuan:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  eval:
+    name: 评测链路（mock）
+    runs-on: ubuntu-latest
+    needs: [quality]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.lock
+
+      - name: 安装依赖（锁定版本）
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock
+
+      # 用 mock 适配器：不联网、不花钱、结果由 hash 派生所以可复现。
+      # 它验的不是「效果好不好」，而是「评测链路还能不能分辨好坏」——
+      # 判定函数写错、数据集被删、适配器退化成永远答对，这里都会红。
+      - name: 跑评测（mock）
+        run: python eval/runner.py --suite all --adapter mock --out eval-out
+
+      - name: 门禁（断言链路有效）
+        run: python eval/gate.py "$(ls -t eval-out/*.json | head -1)"
+
+      - name: 生成报告
+        if: always()
+        run: |
+          f=$(ls -t eval-out/*.json 2>/dev/null | head -1)
+          [ -n "$f" ] && python eval/report.py "$f" > eval-out/report.md || true
+
+      - name: 上传评测结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: eval-out/
+          if-no-files-found: ignore

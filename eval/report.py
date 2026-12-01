@@ -52,7 +52,19 @@ def main() -> None:
     out.append(
         f"\n- 用例：{base['cases']} 条 × {base['runs_per_case']} 次"
         f"（suite={base['suite']}）\n- 生成时间：{os.path.basename(paths[0])}\n"
+        f"- 提示词指纹：`{(base.get('prompt_version') or {}).get('sha256', '未记录')}`"
+        "（config/prompts.py 的内容哈希；指纹变了就说明换了提示词）\n"
     )
+
+    # 对比多份结果时最容易犯的错：拿改了提示词的两份结果比策略差异。
+    # 这里直接挡掉 —— 变量没控制住，结论不成立。
+    prints = {(r.get("prompt_version") or {}).get("sha256") for r in runs}
+    if len(prints) > 1:
+        out.append(
+            "\n> ⚠️ **参与对比的结果提示词版本不同**（"
+            + "、".join(sorted(str(p) for p in prints))
+            + "）：指标差异可能来自提示词而非策略，横向比较的结论不成立。\n"
+        )
 
     # ---------- 一、结论 ----------
     out.append("\n## 一、结论：和谁比、差多少\n")
