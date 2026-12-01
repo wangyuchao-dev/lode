@@ -92,6 +92,17 @@ class QaConfig:
     # 优雅停机等待秒数：收到 SIGTERM 后等正在处理的请求结束再退出
     graceful_shutdown_seconds: int = 20
 
+    # ===== 链路追踪 =====
+    # 默认关闭：单机演示不需要，线上排查才开。关闭时 span() 走 no-op，几乎零开销。
+    # 开着它的价值是能回答「这一次请求，时间花在哪一段」——
+    # metrics 只给整体计数，llm_trace 只给模型调用，中间的检索各段没人记。
+    enable_tracing: bool = False
+    # console = 打到 stderr（本地看链路，不需要 collector）
+    # otlp    = 发到 OTLP HTTP 端点（接 Jaeger / Tempo / Langfuse）
+    otel_exporter: str = "console"
+    otel_endpoint: str = "http://127.0.0.1:4318/v1/traces"
+    otel_service_name: str = "zhiyuan"
+
     # ===== 记忆 =====
     history_limit: int = 6  # 喂给模型的最近消息条数
     # 上下文总预算（按 token 估）：证据全塞进去会挤掉对话历史，
@@ -143,6 +154,14 @@ class QaConfig:
             raw = os.getenv(name)
             if raw:
                 setattr(cfg, name.lower(), cast(raw))
+
+        # 追踪开关：环境变量里写成 "1"/"true"/"yes" 都算开
+        raw = os.getenv("ENABLE_TRACING")
+        if raw is not None:
+            cfg.enable_tracing = raw.strip().lower() in ("1", "true", "yes", "on")
+        cfg.otel_exporter = os.getenv("OTEL_EXPORTER", cfg.otel_exporter).strip().lower()
+        cfg.otel_endpoint = os.getenv("OTEL_ENDPOINT", cfg.otel_endpoint).strip()
+        cfg.otel_service_name = os.getenv("OTEL_SERVICE_NAME", cfg.otel_service_name).strip()
 
         return cfg
 

@@ -5,6 +5,63 @@
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-01
+
+补齐「工程纪律」的五处缺口。不是为了对齐而补，每一处都对应一个具体的失败形态。
+
+### Added
+
+- **依赖锁定** `requirements.lock` / `requirements-dev.lock`：由 uv 编译，
+  `--universal` 保证 Linux 与 Windows 解析一致。CI 与部署改用它，本机开发仍用区间。
+  解决的问题：`>=` 会漂，同一份代码今天装 FastAPI 0.110、下个月 0.120，
+  出问题无法复现 —— 「本机过了 CI 挂」多半就是这么来的。
+- **评测进 CI**（`.github/workflows/ci.yml` 新增 `eval` job）：跑 `--adapter mock`，
+  不联网、不花钱、结果由 hash 派生可复现。它验的是「评测链路还能不能分辨好坏」。
+- **评测门禁** `eval/gate.py`：断言用例数、非故障用例无异常、TSR / 支撑度 / recall 区间、
+  提示词指纹有效。理由：**跑通 ≠ 有效**。适配器退化成「永远答对」、数据集被删一半、
+  判定函数写错，都会让流水线全绿而实际什么都没验。
+- **提示词版本绑定**：每份评测结果记录 `config/prompts.py` 的内容哈希。
+  解决「改了措辞、效果变差、回滚时对着时间戳猜」。报告里若对比的两份结果指纹不同，
+  会显式警告「指标差异可能来自提示词而非策略，横向比较不成立」。
+- **链路追踪** `core/tracing.py`：一次问答一个 trace，检索拆成
+  `recall / fuse / rerank / budget` 四个 span，属性带 `zy.` 前缀。
+  默认关闭（关着时 `span()` 是 no-op），`ENABLE_TRACING=1` 开启，
+  导出到 console 或 OTLP（Jaeger / Tempo / Langfuse）。
+  **属性不记问题原文**，只记长度与枚举 —— 企业知识库的提问本身可能是敏感信息。
+- **端到端冒烟** `tests/test_e2e_smoke.py`（15 项）：真装配 app 走 HTTP，
+  覆盖公开端点豁免、401、429 + Retry-After、未授权不占额度、路由契约、上传参数校验。
+  边界明确：**凡是要调外部模型的都不进来**，那部分交给 eval 的 live 适配器。
+
+### Changed
+
+- `api/main.py` 重构出 `create_app(config)` 工厂，模块级 `app` 只是它的默认产物。
+  原因：鉴权、限流、CORS 的行为都取决于配置，模块级单例只测得到一种配置。
+  这也是 FastAPI 官方推荐的 app factory 形态。
+- CI 的 test / eval job 改从 lock 安装，缓存键同步改成 lock 文件。
+
+### 实测
+
+一次真实问答的 trace（采购金额分档，单文档）：
+
+| span | 耗时 | 属性 |
+|---|---|---|
+| `chat`（根） | 3157.5 ms | intent=rag · evidence=2 |
+| `retrieve.recall` | 517.9 ms | documents=1 · k=8 · hits=9 |
+| `retrieve.fuse` | 0.0 ms | per_doc=1（单文档不融合） |
+| `retrieve.rerank` | 160.8 ms | candidates=9 → kept=4 |
+| `retrieve.budget` | 0.0 ms | 2 条 · 1521 tokens |
+
+结论直接可用：生成占 2.4 s，检索只占 0.68 s —— 所以优化顺序是先减少模型调用，
+而不是先优化检索（检索侧上限只有几百毫秒）。
+
+### 说明
+
+门禁第一次跑就把自己判红了：我原本要求「过程成功率 = 100%」，但 `fault` 套件
+**故意**注入异常，期望的就是「没崩、降级得体」。改成按套件区分
+（非 fault 用例 100%）—— 门限写错比链路坏了更容易发生，这也是门禁该有的样子。
+
+测试 213 个（新增 25 个），覆盖率 78%。
+
 ## [1.9.0] - 2026-11-30
 
 检索条数不再写死，改成预算驱动。参考 LightRAG：它不设 top_k，只设 `MAX_TOTAL_TOKENS`，

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -38,6 +39,27 @@ def load(path: str) -> list[dict]:
             if line:
                 rows.append(json.loads(line))
     return rows
+
+
+def prompt_fingerprint() -> dict:
+    """提示词指纹：把这份结果钉到具体的提示词版本上。
+
+    为什么需要：调参靠评测，但报告里原本只有时间戳。改了 prompts.py 之后
+    效果变差，翻回去看半年内的十几个结果文件，分不清哪份对应哪版措辞 ——
+    等于实验没有对照组，回滚也无从下手。
+
+    取内容哈希而不是版本号：版本号靠人记得改，哈希不会忘。
+    """
+    path = os.path.join(os.path.dirname(HERE), "config", "prompts.py")
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return {"sha256": "unknown", "chars": 0}
+    return {
+        "sha256": hashlib.sha256(raw).hexdigest()[:12],
+        "chars": len(raw.decode("utf-8", errors="ignore")),
+    }
 
 
 def main() -> None:
@@ -101,6 +123,8 @@ def main() -> None:
         "runs_per_case": args.runs,
         "cases": len(cases),
         "elapsed_s": round(time.time() - t0, 2),
+        # 提示词指纹：同行（同一批题）换版本才可比，跨版本比等于换了变量做对照
+        "prompt_version": prompt_fingerprint(),
         "summary": summarize(records),
         "records": records,
     }

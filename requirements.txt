@@ -12,3 +12,9 @@ chromadb>=0.5
 rank-bm25>=0.2
 dashscope>=1.20
 pymupdf>=1.24
+
+# 链路追踪。默认关闭（ENABLE_TRACING=1 才启用），关着时 span() 是 no-op。
+# 只装 sdk 也能跑，但 OTEL_EXPORTER=otlp 需要最后一个包，否则会启动报错。
+opentelemetry-api>=1.27
+opentelemetry-sdk>=1.27
+opentelemetry-exporter-otlp-proto-http>=1.27
