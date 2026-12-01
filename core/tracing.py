@@ -26,13 +26,87 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+import threading
 from contextlib import contextmanager
+from datetime import UTC, datetime
 
 log = logging.getLogger("core.tracing")
 
 _enabled = False
 _tracer = None
+
+
+def _iso(ns: int) -> str:
+    """纳秒时间戳 → ISO8601（与 ConsoleSpanExporter 的写法一致，前端解析器不用分两套）。"""
+    return datetime.fromtimestamp(ns / 1e9, tz=UTC).isoformat().replace("+00:00", "Z")
+
+
+class JsonlFileExporter:
+    """把 span 追加写进 JSONL，一行一个。
+
+    为什么不用 Jaeger/Phoenix：那些要起容器，演示和排障时「先起个后端」这一步
+    足够劝退所有人。落成一行 JSON 的成本几乎为零，`/api/traces` 直接读尾部返回，
+    页面轮询一下就是实时的链路视图；真要接 Phoenix，把 exporter 换成 otlp 即可，
+    埋点代码一个字都不用动。
+
+    文件超过 max_bytes 就整体轮转（旧的留一份 .1），避免长期运行把磁盘写满。
+    """
+
+    def __init__(self, path: str, max_bytes: int = 8 * 1024 * 1024) -> None:
+        self._path = path
+        self._max = max_bytes
+        self._lock = threading.Lock()
+        os.makedirs(os.path.dirname(os.path.abspath(path)) or ".", exist_ok=True)
+
+    def _to_record(self, span) -> dict:
+        ctx = span.context
+        parent = span.parent
+        attrs = {}
+        for k, v in (span.attributes or {}).items():
+            # 只保留 JSON 能表示的类型，tuple 之类转成 list
+            attrs[k] = list(v) if isinstance(v, (tuple, set)) else v
+        return {
+            "name": span.name,
+            "context": {
+                "trace_id": f"0x{ctx.trace_id:032x}",
+                "span_id": f"0x{ctx.span_id:016x}",
+            },
+            "parent_id": f"0x{parent.span_id:016x}" if parent else None,
+            "start_time": _iso(span.start_time),
+            "end_time": _iso(span.end_time),
+            "attributes": attrs,
+            "status": {"status_code": str(getattr(span.status, "status_code", "")).split(".")[-1]},
+        }
+
+    def export(self, spans) -> None:
+        lines = []
+        for s in spans:
+            try:
+                lines.append(json.dumps(self._to_record(s), ensure_ascii=False))
+            except Exception as e:  # 单条序列化失败不能拖垮整批
+                log.warning("span 序列化失败：%s", e)
+        if not lines:
+            return
+        with self._lock:
+            try:
+                if os.path.exists(self._path) and os.path.getsize(self._path) > self._max:
+                    backup = self._path + ".1"
+                    if os.path.exists(backup):
+                        os.remove(backup)
+                    os.replace(self._path, backup)
+                with open(self._path, "a", encoding="utf-8") as fh:
+                    fh.write("\n".join(lines) + "\n")
+            except Exception as e:
+                log.warning("span 落盘失败：%s", e)
+
+    def shutdown(self) -> None:
+        return None
+
+    def force_flush(self, timeout_millis: int = 0) -> bool:
+        return True
 
 
 def init_tracing(config) -> bool:
@@ -58,13 +132,30 @@ def init_tracing(config) -> bool:
 
         provider = TracerProvider(
             resource=Resource.create(
-                {"service.name": getattr(config, "otel_service_name", "zhiyuan")}
+                {
+                    "service.name": getattr(config, "otel_service_name", "zhiyuan"),
+                    # OpenInference 的资源属性：Phoenix / Langfuse 按它给 trace 分组。
+                    # 不设的话所有 trace 会落进 default 项目，多环境时就分不清了。
+                    "openinference.project.name": getattr(config, "otel_service_name", "zhiyuan"),
+                }
             )
         )
 
         kind = (getattr(config, "otel_exporter", "console") or "console").lower()
         if kind == "console":
             provider.add_span_processor(BatchSpanProcessor(ConsoleSpanExporter()))
+        elif kind == "file":
+            # SimpleSpanProcessor：span 一结束就同步写一行，页面立刻能查到。
+            # 一次问答 9 个 span、每条 <1ms，这点开销换「打开页面就有」值得。
+            from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+
+            path = getattr(config, "otel_trace_file", "") or os.path.join(
+                os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                "runtime",
+                "traces.jsonl",
+            )
+            provider.add_span_processor(SimpleSpanProcessor(JsonlFileExporter(path)))
+            log.info("链路追踪写入 %s", path)
         elif kind == "otlp":
             try:
                 from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
@@ -104,12 +195,35 @@ def enabled() -> bool:
     return _enabled
 
 
+def _flatten(prefix: str, value, out: dict) -> None:
+    """把嵌套 dict/list 压成 OpenInference 的扁平属性名。
+
+    规范要求列表用零基索引展开：retrieval.documents.0.document.id，
+    不能直接塞 list[dict] —— OTel 的属性值只接受标量或标量数组。
+    """
+    if isinstance(value, dict):
+        for k, v in value.items():
+            _flatten(f"{prefix}.{k}", v, out)
+    elif isinstance(value, (list, tuple)):
+        for i, v in enumerate(value):
+            _flatten(f"{prefix}.{i}", v, out)
+    elif value is not None:
+        out[prefix] = value
+
+
 @contextmanager
-def span(name: str, **attrs):
+def span(name: str, *, kind: str | None = None, **attrs):
     """开一个 span；追踪关闭时是纯 no-op。
 
+    kind 取 OpenInference 的 span kind：CHAIN / RETRIEVER / RERANKER /
+    EMBEDDING / LLM / TOOL / AGENT。Phoenix、Langfuse 都按这个值决定
+    怎么渲染 —— 给了 RETRIEVER，它就把 retrieval.documents 显示成文档列表；
+    不给，就只是一坨 attribute。
+
     用法：
-        with span("rerank", **{"zy.candidates": 8}) as sp:
+        with span("retrieve.recall", kind="RETRIEVER", **{
+            "retrieval": {"documents": [{"document": {"id": "doc-1", "score": 0.86}}]},
+        }) as sp:
             ...
 
     异常会被记录到 span 上并继续抛出 —— 追踪要留下证据，但不能吞掉错误。
@@ -119,7 +233,12 @@ def span(name: str, **attrs):
         return
 
     with _tracer.start_as_current_span(name) as sp:
+        if kind:
+            sp.set_attribute("openinference.span.kind", kind)
+        flat: dict = {}
         for k, v in attrs.items():
+            _flatten(k, v, flat)
+        for k, v in flat.items():
             if v is not None:
                 sp.set_attribute(k, v)
         try:

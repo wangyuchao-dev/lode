@@ -33,5 +33,23 @@ if (-not $env:DASHSCOPE_API_KEY) {
     Write-Host "[警告] DASHSCOPE_API_KEY 为空：服务能启动，但对话与建库会返回 503" -ForegroundColor Yellow
 }
 
-Write-Host "[启动] http://127.0.0.1:8000  （Ctrl+C 停止）" -ForegroundColor Cyan
+# ---- 链路追踪：默认开，写本地文件，不依赖任何 collector ----
+# 关掉它就看不到 /trace 页面的数据；想接 Phoenix/Jaeger 时把 OTEL_EXPORTER 改成 otlp 并设 OTEL_ENDPOINT。
+if (-not $env:ENABLE_TRACING) { $env:ENABLE_TRACING = "1" }
+if (-not $env:OTEL_EXPORTER) { $env:OTEL_EXPORTER = "file" }
+$traceFile = Join-Path $root "runtime\traces.jsonl"
+if (Test-Path $traceFile) {
+    $mb = [math]::Round((Get-Item $traceFile).Length / 1MB, 2)
+    Write-Host "[追踪] 已有 $mb MB 历史 span（想从干净的看起就删掉 runtime\traces.jsonl）" -ForegroundColor DarkGray
+}
+
+Write-Host ""
+Write-Host "  知渊 已启动，两个页面：" -ForegroundColor Cyan
+Write-Host "    对话页    http://127.0.0.1:8000/" -ForegroundColor White
+Write-Host "    调用链    http://127.0.0.1:8000/trace.html" -ForegroundColor White
+Write-Host ""
+Write-Host "  追踪数据写 runtime\traces.jsonl；ENABLE_TRACING=0 可关（关了就只剩对话页）" -ForegroundColor DarkGray
+Write-Host "  Ctrl+C 停止" -ForegroundColor DarkGray
+Write-Host ""
+
 & $py -m uvicorn api.main:app --host 127.0.0.1 --port 8000

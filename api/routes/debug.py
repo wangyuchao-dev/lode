@@ -7,6 +7,9 @@
 这两个接口就是为回答这两句话准备的，不生成答案、不花生成的钱。
 """
 
+import json
+import os
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -53,3 +56,56 @@ def list_chunks(file_hash: str, limit: int = 100, offset: int = 0):
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"读取切分失败：{exc}") from exc
+
+
+@router.get("/traces", summary="最近的调用链 span（读 runtime/traces.jsonl）")
+def list_traces(limit: int = 400):
+    """返回最近 N 条 span，供 /trace 页面渲染瀑布图。
+
+    不引入 Collector：exporter 直接把 span 追加成一行 JSON，这里读文件尾部。
+    limit 按**行**算而不是按 trace —— 一次问答 5 条、一次建库 4 条，
+    400 行大约够看最近几十次交互，页面前端再按 trace_id 分组。
+
+    追踪没开时返回 trace_file: null 和一句人话，而不是空数组 ——
+    前端要能区分「还没跑过」和「追踪没开」，否则用户只会以为页面坏了。
+    """
+    if not (0 < limit <= 5000):
+        raise HTTPException(status_code=400, detail="limit 需在 1~5000 之间")
+    from config.setting import QaConfig
+    from core.tracing import enabled
+
+    cfg = QaConfig.load()
+    path = cfg.otel_trace_file
+    if not enabled():
+        return {
+            "trace_file": None,
+            "enabled": False,
+            "hint": "追踪未启用：设置 ENABLE_TRACING=1 后重启（start.bat 默认已开）",
+            "spans": [],
+        }
+    if not os.path.exists(path):
+        return {
+            "trace_file": path,
+            "enabled": True,
+            "hint": "还没有 span：先去页面问一个问题，或传一份文档",
+            "spans": [],
+        }
+    # 从文件尾部倒着读，避免大文件全量加载
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            block = min(size, 512 * 1024)
+            fh.seek(size - block)
+            tail = fh.read().decode("utf-8", errors="ignore")
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"读取 trace 文件失败：{exc}") from exc
+
+    lines = [ln for ln in tail.splitlines() if ln.strip().startswith("{")]
+    spans = []
+    for ln in lines[-limit:]:
+        try:
+            spans.append(json.loads(ln))
+        except json.JSONDecodeError:
+            continue  # 正在写的最后一行可能不完整，跳过即可
+    return {"trace_file": path, "enabled": True, "hint": "", "spans": spans}

@@ -14,7 +14,6 @@ from fastapi.responses import StreamingResponse
 
 from api.deps import ServiceNotReady, get_agent
 from api.schemas import ChatRequest, ChatResponse, EvidenceItem, ResetResponse
-from core.tracing import span
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
@@ -40,17 +39,10 @@ def chat(req: ChatRequest):
     # 不兜的话用户只看到「服务异常」，不知道能不能重试；这里转成一条可读的 reply，
     # 同时把完整堆栈打进服务端日志，方便定位。
     try:
-        # root span：一次问答一个 trace，检索各阶段作为子 span 挂在它下面。
-        # 属性只记长度和枚举，不记问题原文 —— 企业知识库的提问本身可能就是敏感信息。
-        with span(
-            "chat",
-            **{"zy.session": req.session_id, "zy.question_chars": len(req.question)},
-        ) as sp:
-            result = get_agent().chat(req.session_id, req.question)
-            if sp is not None:
-                sp.set_attribute("zy.intent", result.get("intent", "") or "")
-                sp.set_attribute("zy.route", result.get("route", "") or "")
-                sp.set_attribute("zy.evidence", len(result.get("evidence") or []))
+        # 根 span 不在这里开 —— 挪到 Agent.chat() 里了。
+        # 原因：这个路由只是入口之一，流式接口、脚本、评测跑批都会直接调 Agent，
+        # 根 span 埋在路由层的话，那些入口的 span 全是孤儿（parent 为空，拼不成树）。
+        result = get_agent().chat(req.session_id, req.question)
     except ServiceNotReady as e:
         # 配置缺失不是「稍后重试就能好」，含糊话术只会让人反复重试
         print(f"[chat] 依赖未就绪: {e}")

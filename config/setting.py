@@ -98,10 +98,16 @@ class QaConfig:
     # metrics 只给整体计数，llm_trace 只给模型调用，中间的检索各段没人记。
     enable_tracing: bool = False
     # console = 打到 stderr（本地看链路，不需要 collector）
-    # otlp    = 发到 OTLP HTTP 端点（接 Jaeger / Tempo / Langfuse）
-    otel_exporter: str = "console"
+    # file    = 追加写 runtime/traces.jsonl，/trace 页面直接读（默认，起服务就能看）
+    # otlp    = 发到 OTLP HTTP 端点（接 Jaeger / Tempo / Phoenix / Langfuse）
+    otel_exporter: str = "file"
+    otel_trace_file: str = str(_PROJECT_ROOT / "runtime" / "traces.jsonl")
     otel_endpoint: str = "http://127.0.0.1:4318/v1/traces"
     otel_service_name: str = "zhiyuan"
+    # 是否把「问题原文 / 答案原文」写进 span（OpenInference 的 input.value / output.value）。
+    # 默认关：企业知识库的提问本身可能就是敏感信息，而追踪面板的访问控制通常比业务库松。
+    # 排查内容相关问题时临时打开（OTEL_RECORD_CONTENT=1），平时只靠长度和枚举定位。
+    otel_record_content: bool = False
 
     # ===== 记忆 =====
     history_limit: int = 6  # 喂给模型的最近消息条数
@@ -162,6 +168,10 @@ class QaConfig:
         cfg.otel_exporter = os.getenv("OTEL_EXPORTER", cfg.otel_exporter).strip().lower()
         cfg.otel_endpoint = os.getenv("OTEL_ENDPOINT", cfg.otel_endpoint).strip()
         cfg.otel_service_name = os.getenv("OTEL_SERVICE_NAME", cfg.otel_service_name).strip()
+        cfg.otel_trace_file = os.getenv("OTEL_TRACE_FILE", cfg.otel_trace_file).strip()
+        raw = os.getenv("OTEL_RECORD_CONTENT")
+        if raw is not None:
+            cfg.otel_record_content = raw.strip().lower() in ("1", "true", "yes", "on")
 
         return cfg
 
