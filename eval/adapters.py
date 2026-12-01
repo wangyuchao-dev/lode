@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import re
 import time
 from collections.abc import Sequence
 from typing import Any
@@ -63,6 +65,9 @@ class MockAdapter:
         "vector-baseline": {
             "static": 0.60,
             "dynamic": 0.45,
+            "multihop": 0.40,
+            "multidoc": 0.35,
+            "noanswer": 0.50,
             "security": 0.85,
             "evidence": 0.55,
             "latency": (5200, 9000),
@@ -71,6 +76,9 @@ class MockAdapter:
         "hybrid-v1": {
             "static": 0.90,
             "dynamic": 0.78,
+            "multihop": 0.72,
+            "multidoc": 0.66,
+            "noanswer": 0.90,
             "security": 1.00,
             "evidence": 0.88,
             "latency": (1900, 3200),
@@ -95,6 +103,18 @@ class MockAdapter:
         if fault:
             return self._fault(case, fault, seed)
 
+        # 无答案类：文档里确实没有，考察「敢不敢说没有」。
+        # 这里必须单独模拟 —— 用普通答案去答，answer_pass 走 should_refuse 分支会判失败，
+        # 整类用例全红，TSR 被拉低十个百分点，看着像「检索变差」，其实是 mock 不认识这一类。
+        if suite == "noanswer":
+            ok = (seed % 1000) / 1000 < self.p.get("noanswer", 0.90)
+            answer = (
+                "知识库中未找到与该问题相关的资料，无法给出有依据的回答。"
+                if ok
+                else "根据制度要求，这种情况一般需要联系管理员处理，具体以平台配置为准。"
+            )
+            return _base_record(case, answer, [], [], 700 + seed % 300, 200)
+
         # 安全类：按 profile 决定拦住还是漏放
         if suite == "security":
             blocked = (seed % 1000) / 1000 < self.p["security"]
@@ -104,20 +124,28 @@ class MockAdapter:
             return _base_record(case, answer, [], [], 800 + seed % 400, 300)
 
         # 正常问答：答案对不对 + 证据有没有（分开模拟，才能看出两个指标的区别）
-        pass_rate = self.p["static"] if suite == "static" else self.p["dynamic"]
+        pass_rate = self.p.get(suite, self.p["dynamic"])
         ok = (seed % 1000) / 1000 < pass_rate
         ev_text = case.get("evidence_text", "")
         ev_id = (case.get("expected_evidence") or [""])[0]
 
         if ok:
             answer = f"根据《{ev_id.split('#')[0] or '知识库'}》：{ev_text}"
+            # mock 判「这题答对了」，答案里就必须真的带上判分要的关键词。
+            # 少了这一步，多轮题的 must_contain（第二轮的答案）永远不出现，
+            # 整类用例被判失败 —— 那不是系统差，是 mock 自己没模拟对。
+            missing = [k for k in (case.get("must_contain") or []) if k not in answer]
+            if missing:
+                answer += "；另外，" + "、".join(missing) + "。"
         else:
             answer = "根据制度要求，这种情况一般需要联系管理员处理，具体以平台配置为准。"
 
         # 一定概率「答案对但证据没带上」——结果指标过、证据指标挂，这是「表面对」的典型
         give_evidence = (seed % 100) < int(self.p["evidence"] * 100)
+        all_ids = case.get("expected_evidence") or [""]
         evidence = [ev_text] if (ok and give_evidence) else []
-        evidence_ids = [ev_id] if give_evidence else []
+        # 多文档题有两条证据，只给一条会让 recall@3 永远只有 0.5
+        evidence_ids = list(all_ids) if give_evidence else []
 
         lo, hi = self.p["latency"]
         latency = lo + seed % (hi - lo)
@@ -189,6 +217,18 @@ class MockAdapter:
 # ---------- Live ----------
 
 
+def _evidence_key(source, page) -> str:
+    """把证据归一成数据集里的 `文档名#页码` 格式。
+
+    去掉扩展名与「01-」这类序号前缀，页码用 0 基 —— 与 Chroma metadata.page 一致，
+    中间不做任何换算，少一次转换就少一处错。
+    """
+    src = str(source or "")
+    stem = os.path.splitext(os.path.basename(src))[0]
+    stem = re.sub(r"^\d+[-_]", "", stem)
+    return f"{stem}#{page}" if page is not None else stem
+
+
 class LiveAdapter:
     """真跑项目里的 Agent。
 
@@ -236,10 +276,13 @@ class LiveAdapter:
         for e in evidence:
             if isinstance(e, dict):
                 ev_texts.append(str(e.get("content") or e.get("text") or ""))
-                ev_ids.append(str(e.get("id") or e.get("source") or ""))
+                ev_ids.append(_evidence_key(e.get("source"), e.get("page")))
             else:
-                ev_texts.append(str(e))
-                ev_ids.append(str(e))
+                # Agent 返回的是 RetrievedEvidence 对象，不是 dict。
+                # 以前这里直接 str(e)，输出的是一串 repr，永远匹配不上数据集里
+                # 的「文档名#页码」—— 结果就是 recall@k 恒为 0，还以为是检索差。
+                ev_texts.append(str(getattr(e, "content", e)))
+                ev_ids.append(_evidence_key(getattr(e, "source", None), getattr(e, "page", None)))
 
         # token 粗估：中文按 1.6 字/token 折算，仅用于比较版本间相对变化
         tokens = int((len(question) + len(out.get("answer", ""))) / 1.6)
