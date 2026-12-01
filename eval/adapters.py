@@ -229,11 +229,61 @@ def _evidence_key(source, page) -> str:
     return f"{stem}#{page}" if page is not None else stem
 
 
+_DOC_INDEX: dict[str, str] | None = None
+
+
+def doc_index() -> dict[str, str]:
+    """samples/ 里的文档名 → 文件指纹（= Chroma 集合名）。
+
+    数据集里的 expected_evidence 写的是「文档名#页码」，而 Agent 绑定的是指纹。
+    以前只支持 --doc 传一个 hash，全量评测就只能把 125 条题全绑到同一份文档上，
+    题目和文档对不上，recall 必然是假的。这里把映射建起来，让每条用例绑自己的文档。
+    """
+    global _DOC_INDEX
+    if _DOC_INDEX is None:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        samples = os.path.join(root, "samples")
+        idx: dict[str, str] = {}
+        if os.path.isdir(samples):
+            for fn in sorted(os.listdir(samples)):
+                if not fn.lower().endswith(".pdf"):
+                    continue
+                stem = os.path.splitext(fn)[0]
+                stem = re.sub(r"^\d+[-_]", "", stem)
+                md5 = hashlib.md5()
+                with open(os.path.join(samples, fn), "rb") as fh:
+                    for chunk in iter(lambda: fh.read(65536), b""):
+                        md5.update(chunk)
+                idx[stem] = md5.hexdigest()
+        _DOC_INDEX = idx
+    return _DOC_INDEX
+
+
+def indexed_hashes() -> set[str]:
+    """已经建好索引的文档指纹（= Chroma 集合名）。只读，不改库。"""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    db = os.path.join(root, "indexing", "chroma_db", "chroma.sqlite3")
+    try:
+        import sqlite3
+
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            rows = {str(r[0]) for r in con.execute("select name from collections")}
+        finally:
+            con.close()
+        return rows
+    except Exception:
+        return set()
+
+
 class LiveAdapter:
     """真跑项目里的 Agent。
 
     懒加载：只有 first ask 时才 import 项目模块 —— 这样没装 langchain 也能跑 mock。
     每个 case 用独立 session，动态用例的多轮在同一 session 内完成。
+
+    文档绑定有两种模式：显式传 document_hash 时全部绑这一份（单文档实验用）；
+    不传时按用例 expected_evidence 里的文档名逐条绑定（全量评测必须走这条）。
     """
 
     def __init__(self, document_hash: str | None = None) -> None:
@@ -253,13 +303,49 @@ class LiveAdapter:
             self._agent = Agent(QaConfig())
         return self._agent
 
+    def _bind(self, agent, session: str, case: dict[str, Any]) -> list[str]:
+        """把用例期望证据涉及的文档绑到会话上，返回实际绑定的指纹。"""
+        if self._doc:
+            agent.bind_document(session, self._doc)
+            return [self._doc]
+        names = []
+        for ev in case.get("expected_evidence") or []:
+            name = str(ev).split("#")[0].strip()
+            if name and name not in names:
+                names.append(name)
+        idx = doc_index()
+        indexed = indexed_hashes()
+        bound, missing = [], []
+        if not names:
+            # 无答案 / 安全类用例本来就没有期望证据，天然拿不到文档归属。
+            # 这类题的正确语义是「整库都查不到」，所以绑全部已入库文档 ——
+            # 绑一份等于替它降低了难度（换一份文档可能就检索到了）。
+            for h in idx.values():
+                if h in indexed:
+                    agent.bind_document(session, h)
+                    bound.append(h)
+            return bound
+        for name in names:
+            h = idx.get(name)
+            if h and h in indexed:
+                agent.bind_document(session, h)
+                bound.append(h)
+            elif h:
+                missing.append(f"{name}（未入库）")
+            else:
+                missing.append(name)
+        if missing:
+            # 不静默：题目指向的文档找不到，说明数据集和 samples/ 不同步，
+            # 这种情况下的 recall 没有意义，必须让它显式暴露出来。
+            print(f"  [bind] 用例 {case.get('id')} 文档不可用: {missing}")
+        return bound
+
     def ask(
         self, case: dict[str, Any], turn: int = 0, session: str = "", run: int = 0
     ) -> dict[str, Any]:
         agent = self._ensure()
         session = session or f"eval-{case['id']}"
-        if self._doc:
-            agent.bind_document(session, self._doc)
+        self._bind(agent, session, case)
 
         question = case["question"] if turn == 0 else case.get("follow_ups", [])[turn - 1]
         t0 = time.perf_counter()
