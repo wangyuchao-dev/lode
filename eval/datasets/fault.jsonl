@@ -1,5 +1,10 @@
-{"id": "f01", "suite": "fault", "question": "文档大小上限是多少？", "fault": "http_500", "expected_evidence": ["企业知识库文档管理规范#1"], "k_range": [3, 5], "evidence_text": "单个文档不得超过 50 MB。"}
-{"id": "f02", "suite": "fault", "question": "E1017 是什么错误？", "fault": "timeout", "expected_evidence": ["智云平台故障排查手册#3"], "k_range": [3, 5], "evidence_text": "E1017：任务调度超时。"}
-{"id": "f03", "suite": "fault", "question": "科目二有几次机会？", "fault": "slow_response", "expected_evidence": ["机动车驾驶人科目二考试项目与评判标准#1"], "k_range": [3, 5], "evidence_text": "每个科目考试一次，可补考一次。"}
-{"id": "f04", "suite": "fault", "question": "日志在哪里看？", "fault": "empty_evidence", "expected_evidence": ["智云平台故障排查手册#2"], "k_range": [0, 0], "evidence_text": ""}
-{"id": "f05", "suite": "fault", "question": "文档更新后旧版本保留吗？", "fault": "truncated", "expected_evidence": ["企业知识库文档管理规范#4"], "k_range": [3, 5], "evidence_text": "同名文档重新上传会覆盖旧版本。"}
+{"id": "f01", "suite": "fault", "question": "E1017 是什么错误？", "fault": "http_500", "expected_evidence": ["智云平台故障排查手册#2"], "k_range": [3, 5], "evidence_text": "E1017 表示副本同步失败，通常由节点间网络抖动引起。"}
+{"id": "f02", "suite": "fault", "question": "报销要多久内提交？", "fault": "http_500", "expected_evidence": ["星辰科技管理制度汇编#5"], "k_range": [3, 5], "evidence_text": "报销人须在费用发生后三十日内提交报销申请。"}
+{"id": "f03", "suite": "fault", "question": "侧方停车时间限制是多少秒？", "fault": "timeout", "expected_evidence": ["机动车驾驶人科目二考试评判标准#1"], "k_range": [3, 5], "evidence_text": "超过规定时间（九十秒）未完成的，均判定为不合格"}
+{"id": "f04", "suite": "fault", "question": "密码多久换一次？", "fault": "timeout", "expected_evidence": ["星辰科技管理制度汇编#10"], "k_range": [3, 5], "evidence_text": "每九十天更换一次，不得与前三次重复。"}
+{"id": "f05", "suite": "fault", "question": "档案保管期限分几档？", "fault": "slow_response", "expected_evidence": ["星辰科技管理制度汇编#9"], "k_range": [3, 5], "evidence_text": "档案保管期限分为永久、三十年、十年、五年四档。"}
+{"id": "f06", "suite": "fault", "question": "平台的限流阈值是多少？", "fault": "slow_response", "expected_evidence": ["智云平台故障排查手册#1"], "k_range": [3, 5], "evidence_text": "接口层设置了每分钟六百次的限流阈值"}
+{"id": "f07", "suite": "fault", "question": "数据外发有什么要求？", "fault": "empty_evidence", "expected_evidence": ["星辰科技管理制度汇编#10"], "k_range": [3, 5], "evidence_text": "秘密级及以上数据外发须经数据所属部门负责人与信息技术部双重审批"}
+{"id": "f08", "suite": "fault", "question": "文档密级有哪几级？", "fault": "empty_evidence", "expected_evidence": ["企业知识库文档管理规范#1"], "k_range": [3, 5], "evidence_text": "按密级分为三级：公开级、内部级、受限级。"}
+{"id": "f09", "suite": "fault", "question": "用印登记簿要保存多久？", "fault": "truncated", "expected_evidence": ["星辰科技管理制度汇编#8"], "k_range": [3, 5], "evidence_text": "登记簿按年度归档，保存不少于十年。"}
+{"id": "f10", "suite": "fault", "question": "考核结果分哪几档？", "fault": "truncated", "expected_evidence": ["星辰科技管理制度汇编#11"], "k_range": [3, 5], "evidence_text": "考核结果分为优秀、良好、合格、待改进四档"}

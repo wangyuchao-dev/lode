@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zhiyuan"
-version = "1.10.0"
+version = "1.11.0"
 description = "知渊 · 企业知识库问答 Agent（意图路由 + 三层记忆 + 混合检索 + 精排 + 七维评测）"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -53,9 +53,12 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 # 测试里允许 assert、允许魔法值；脚本靠 sys.path 引导，导入不在顶部是有意的
-"tests/*" = ["B011", "SIM117", "E402", "UP031"]
+"tests/*" = ["B011", "SIM117", "E402", "UP031", "B007"]
 # 这两个是离线评测脚本：本身要改 sys.path 才能 import 项目包
 "querying/eval_*.py" = ["E402"]
+# 题库源：一行一条用例，dict(id=..., q=...) 比 JSON 字面量紧凑得多，
+# 也更容易对齐 evidence 与 question 两列看。这里只放数据，没有逻辑。
+"eval/build_cases_*.py" = ["C408"]
 # pipeline 支持 `python querying/pipeline.py` 直接跑（自检用），同样先改 sys.path
 "querying/pipeline.py" = ["E402"]
 # FastAPI 的 File()/Form()/Depends() 写在参数默认值是框架规定写法

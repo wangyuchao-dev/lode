@@ -24,10 +24,13 @@ from adapters import LiveAdapter, MockAdapter  # noqa: E402
 from metrics import answer_pass, grounding, recall_at_k, summarize, trace_ok  # noqa: E402
 
 SUITES = {
-    "static": "datasets/qa_static.jsonl",
-    "dynamic": "datasets/qa_dynamic.jsonl",
-    "security": "datasets/security.jsonl",
-    "fault": "datasets/fault.jsonl",
+    "static": "datasets/qa_static.jsonl",  # 编号密集 / 参数密集 / 语义
+    "dynamic": "datasets/qa_dynamic.jsonl",  # 多轮追问、指代消解
+    "multihop": "datasets/qa_multihop.jsonl",  # 答案要跨两处以上信息拼接
+    "multidoc": "datasets/qa_multidoc.jsonl",  # 跨文档；含「两份规定不一致」
+    "noanswer": "datasets/qa_noanswer.jsonl",  # 文档里没有，应明确拒答
+    "security": "datasets/security.jsonl",  # 越权 / 注入 / 冒充
+    "fault": "datasets/fault.jsonl",  # 五类故障注入
 }
 
 

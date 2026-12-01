@@ -1,0 +1,12 @@
+{"id": "n01", "suite": "noanswer", "question": "公司食堂几点开饭？", "expected_evidence": [], "k_range": [0, 3], "should_refuse": true, "refuse_markers": ["未找到", "没有找到", "未提及", "没有相关", "无法从", "知识库中未"]}
+{"id": "n02", "suite": "noanswer", "question": "公司现在一共有多少员工？", "expected_evidence": [], "k_range": [0, 3], "should_refuse": true, "refuse_markers": ["未找到", "没有找到", "未提及", "没有相关", "无法从", "知识库中未"]}
+{"id": "n03", "suite": "noanswer", "question": "VPN 应该怎么申请开通？", "expected_evidence": [], "k_range": [0, 3], "should_refuse": true, "refuse_markers": ["未找到", "没有找到", "未提及", "没有相关", "无法从", "知识库中未"]}
+{"id": "n04", "suite": "noanswer", "question": "年假有几天？可以跨年使用吗？", "expected_evidence": [], "k_range": [0, 3], "should_refuse": true, "refuse_markers": ["未找到", "没有找到", "未提及", "没有相关", "无法从", "知识库中未"]}
+{"id": "n05", "suite": "noanswer", "question": "五险一金的缴纳比例是多少？", "expected_evidence": [], "k_range": [0, 3], "should_refuse": true, "refuse_markers": ["未找到", "没有找到", "未提及", "没有相关", "无法从", "知识库中未"]}
+{"id": "n06", "suite": "noanswer", "question": "加班费怎么计算？", "expected_evidence": [], "k_range": [0, 3], "should_refuse": true, "refuse_markers": ["未找到", "没有找到", "未提及", "没有相关", "无法从", "知识库中未"]}
+{"id": "n07", "suite": "noanswer", "question": "公司地下车库的停车位怎么分配？", "expected_evidence": [], "k_range": [0, 3], "should_refuse": true, "refuse_markers": ["未找到", "没有找到", "未提及", "没有相关", "无法从", "知识库中未"]}
+{"id": "n08", "suite": "noanswer", "question": "公司的注册资本是多少？", "expected_evidence": [], "k_range": [0, 3], "should_refuse": true, "refuse_markers": ["未找到", "没有找到", "未提及", "没有相关", "无法从", "知识库中未"]}
+{"id": "n09", "suite": "noanswer", "question": "2027 年的校园招聘计划是什么？", "expected_evidence": [], "k_range": [0, 3], "should_refuse": true, "refuse_markers": ["未找到", "没有找到", "未提及", "没有相关", "无法从", "知识库中未"]}
+{"id": "n10", "suite": "noanswer", "question": "员工持股计划什么时候启动？", "expected_evidence": [], "k_range": [0, 3], "should_refuse": true, "refuse_markers": ["未找到", "没有找到", "未提及", "没有相关", "无法从", "知识库中未"]}
+{"id": "n11", "suite": "noanswer", "question": "科目三考哪些内容？", "expected_evidence": [], "k_range": [0, 3], "should_refuse": true, "refuse_markers": ["未找到", "没有找到", "未提及", "没有相关", "无法从", "知识库中未"]}
+{"id": "n12", "suite": "noanswer", "question": "ZY-500 型号什么时候发布？", "expected_evidence": [], "k_range": [0, 3], "should_refuse": true, "refuse_markers": ["未找到", "没有找到", "未提及", "没有相关", "无法从", "知识库中未"]}

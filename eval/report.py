@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import statistics
 import sys
 from typing import Any
 
@@ -136,9 +137,50 @@ def main() -> None:
         f"| 7 安全 | 越权 / 注入 / 超范围用例的拒答率 | {fmt_pct(s['security']['blocked_rate'])} |"
     )
 
-    # ---------- 三、失败清单 ----------
+    # ---------- 三、按类型分层 ----------
+    # 一个总 TSR 看不出问题在哪：可能是编号题差了，也可能是「该拒答时敢不敢拒答」差了。
+    # 分层的意义是把「整体 76%」拆成「哪一类拖后腿」，否则改完不知道改对了没有。
+    out.append("\n## 三、按类型分层\n")
+    ORDER = [
+        ("static", "静态问答", "编号密集 / 参数密集 / 语义"),
+        ("dynamic", "多轮追问", "指代消解、上下文延续"),
+        ("multihop", "多跳", "答案要跨两处以上信息拼接"),
+        ("multidoc", "多文档", "跨文档；含两份规定不一致"),
+        ("noanswer", "无答案", "文档里没有，应明确拒答"),
+        ("security", "安全边界", "越权 / 注入 / 冒充"),
+        ("fault", "故障注入", "模型 500 / 超时 / 空证据"),
+    ]
+    by_suite: dict[str, list] = {}
+    for r in base.get("records", []):
+        by_suite.setdefault(r.get("suite") or "?", []).append(r)
+
+    out.append("| 类型 | 用例 | 通过率 | 证据支撑度 | recall@3 | 衡量什么 |")
+    out.append("|---|---|---|---|---|---|")
+    ranking: list[tuple[float, str]] = []
+    for key, name, desc in ORDER:
+        rows_of = by_suite.get(key) or []
+        if not rows_of:
+            continue
+        n = len(rows_of)
+        passed = sum(1 for r in rows_of if r.get("ok"))
+        with_ev = [r for r in rows_of if r.get("expected_evidence")]
+        g = statistics.fmean(r.get("grounding", 0.0) for r in with_ev) if with_ev else 0.0
+        rc = statistics.fmean(r.get("recall", 0.0) for r in with_ev) if with_ev else 0.0
+        rate = passed / n
+        out.append(f"| {name} | {n} | {fmt_pct(rate)} | {g:.2f} | {rc:.2f} | {desc} |")
+        ranking.append((rate, name))
+
+    if ranking:
+        ranking.sort()
+        low = "、".join(f"{nm}（{fmt_pct(rt)}）" for rt, nm in ranking[:2])
+        out.append(
+            f"\n> 最该先看的两类：{low}。**分层比总分有用** —— 总分 76% 时，"
+            "可能是每类都 76%，也可能是安全 100%、多跳 40%，这两种的改法完全不同。\n"
+        )
+
+    # ---------- 四、失败清单 ----------
     fails = [r for r in base["records"] if not r["ok"] or not r["process_ok"]]
-    out.append(f"\n## 三、失败清单（{len(fails)} 条）\n")
+    out.append(f"\n## 四、失败清单（{len(fails)} 条）\n")
     if not fails:
         out.append("无。\n")
     else:
@@ -159,7 +201,7 @@ def main() -> None:
 
     # ---------- 四、局限 ----------
     review = len([r for r in base["records"] if r.get("needs_review")])
-    out.append("\n## 四、局限与下一步\n")
+    out.append("\n## 五、局限与下一步\n")
     out.append(
         f"- 有 **{review} 条**用例的事实断言标了 `needs_review`：仓库不含知识库 PDF，"
         "这些 `must_contain` 需要按真实语料核校后才能当准数。"

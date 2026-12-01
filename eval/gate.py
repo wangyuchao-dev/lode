@@ -25,7 +25,7 @@ import sys
 
 # 基线取自当前数据集的 mock 输出。改数据集要同步改这里 ——
 # 这是有意的：数据集变了，基线就该被重新确认一次，而不是自动跟着漂。
-MIN_CASES = 39
+MIN_CASES = 125
 MIN_TSR = 0.75
 MIN_GROUNDING = 0.50
 MIN_RECALL = 0.70
