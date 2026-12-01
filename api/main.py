@@ -53,6 +53,24 @@ log = logging.getLogger("api.main")
 
 _WEB_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
 
+# 这些路径不该产生追踪 —— 它们的共同点是「用来看系统，而不是用系统」：
+#   · 探活/就绪/版本：每分钟被探几次，产生的 span 没有任何排查价值；
+#   · /metrics：Prometheus 每 15 秒抓一次；
+#   · /api/traces：调用链页面自己 5 秒轮询一次 —— 记录它等于自激，
+#     页面越开着数据越多，数据越多页面越忙。
+_SKIP_TRACE_PATHS = {"/api/health", "/api/ready", "/api/version", "/api/metrics", "/api/traces"}
+
+
+def _skip_telemetry(scope) -> bool:
+    """FastAPI 原生遥测的 exclude 回调：返回 True 就不给它建 span。"""
+    if scope.get("type") != "http":
+        return False
+    path = scope.get("path", "") or ""
+    if path in _SKIP_TRACE_PATHS:
+        return True
+    # 静态页（/、/trace.html、favicon）不需要追踪
+    return not path.startswith("/api/")
+
 
 def create_app(config: QaConfig | None = None) -> FastAPI:
     """按给定配置装配一个应用实例；不传就用 QaConfig.load()。"""
@@ -88,6 +106,16 @@ def create_app(config: QaConfig | None = None) -> FastAPI:
         "混合检索（稠密向量 + BM25 + RRF）+ 精排 + 阈值过滤，支持多文档与流式输出",
         version=__version__,
         lifespan=lifespan,
+        # FastAPI 0.165 起内置 OpenTelemetry：只要全局 TracerProvider 被配置过
+        # （我们的 init_tracing 会配），框架就会自动给每个请求建 span。
+        # 这解释了「自己没写 span 也一直有新数据」—— 那是框架打的，不是业务打的。
+        telemetry={
+            # 保留请求级 span（能看一次 /api/chat 的总耗时），
+            # 关掉 dependencies / endpoint / serialization 三个细粒度 span：
+            # 它们和聊天页自己的 chat span 重复，只会把瀑布图撑长。
+            "operation_spans": False,
+            "exclude": _skip_telemetry,
+        },
     )
 
     # ---------- 中间件（后加的在外层） ----------

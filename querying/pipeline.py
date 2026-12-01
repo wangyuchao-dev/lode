@@ -15,6 +15,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import contextlib
+import json
 import logging
 from typing import Any
 
@@ -40,6 +41,45 @@ log = logging.getLogger("querying.pipeline")
 from querying.query_rewrite import QueryRewriter
 from querying.retrank import RerankPipeline, RetrievedEvidence
 from querying.rrf import rrf_fuse
+
+
+def _documents_attr(config, prefix: str, docs, role: str = "") -> dict:
+    """把检索/精排结果压成 OpenInference 的文档属性。
+
+    RETRIEVER 用 retrieval.documents.N.document.*，
+    RERANKER 用 reranker.output_documents.N.document.* —— 属性名对上了，
+    Phoenix / Langfuse 才会把它渲染成「文档列表 + 分数」，而不是一堆散装标签。
+
+    正文（document.content）受 OTEL_RECORD_CONTENT 控制：默认只记来源页码和分数，
+    够回答「卡在哪一步、召回了哪几页」，但不会把内部资料原文送进追踪系统。
+    """
+    record = getattr(config, "otel_record_content", False)
+    key = f"{prefix}.{role}_documents" if role else f"{prefix}.documents"
+    out: dict = {}
+    for i, d in enumerate((docs or [])[:10]):
+        meta = getattr(d, "metadata", None)
+        meta = meta if isinstance(meta, dict) else {}
+        source = getattr(d, "source", None) or meta.get("source") or ""
+        page = getattr(d, "page", None)
+        if page is None:
+            page = meta.get("page")
+        score = getattr(d, "score", None)
+        doc_id = getattr(d, "parent_id", None) or meta.get("id") or f"doc-{i}"
+        base = f"{key}.{i}.document"
+        out[f"{base}.id"] = str(doc_id)
+        if score is not None:
+            with contextlib.suppress(TypeError, ValueError):
+                out[f"{base}.score"] = float(score)
+        if source or page is not None:
+            out[f"{base}.metadata"] = json.dumps(
+                {"source": os.path.basename(str(source)), "page": page}, ensure_ascii=False
+            )
+        if record:
+            body = getattr(d, "page_content", None)
+            if body is None:
+                body = getattr(d, "content", "")
+            out[f"{base}.content"] = str(body)[:300]
+    return out
 
 
 def _render_evidence(ev: RetrievedEvidence, idx: int) -> str:
@@ -283,7 +323,8 @@ class RagPipeline:
         per_doc_hits: list[list] = []
         with span(
             "retrieve.recall",
-            **{"zy.documents": len(file_hashes or []), "zy.k": recall_k},
+            kind="RETRIEVER",
+            zy={"documents": len(file_hashes or []), "k": recall_k},
         ) as sp:
             for file_hash in file_hashes or []:
                 try:
@@ -300,10 +341,16 @@ class RagPipeline:
                         f"[pipeline] 文档 {file_hash[:8]} 召回失败，已跳过：{type(e).__name__}: {e}"
                     )
             if sp is not None:
-                sp.set_attribute("zy.hits", sum(len(h) for h in per_doc_hits))
+                flat = [d for hits in per_doc_hits for d in hits]
+                sp.set_attribute("zy.hits", len(flat))
+                # OpenInference 的 RETRIEVER 约定：召回结果放 retrieval.documents。
+                # 有了它，Phoenix 才能把「召回了哪些片段、各得多少分」渲染成列表，
+                # 而不是让你在一堆 attribute 里数。正文受 OTEL_RECORD_CONTENT 控制。
+                for k, v in _documents_attr(self._config, "retrieval", flat).items():
+                    sp.set_attribute(k, v)
 
         # 3. 跨文档融合：只有一份就直接用，多份按排名融合
-        with span("retrieve.fuse", **{"zy.per_doc": len(per_doc_hits)}) as sp:
+        with span("retrieve.fuse", kind="CHAIN", **{"zy.per_doc": len(per_doc_hits)}) as sp:
             if not per_doc_hits:
                 recalled_docs = []
             elif len(per_doc_hits) == 1:
@@ -320,7 +367,15 @@ class RagPipeline:
         candidate_n = max(top_k, getattr(self._config, "rerank_candidate_n", 8))
         with span(
             "retrieve.rerank",
-            **{"zy.candidates": len(recalled_docs), "zy.candidate_n": candidate_n},
+            kind="RERANKER",
+            reranker={
+                "model_name": getattr(self._config, "rerank_model", ""),
+                "query": search_query
+                if getattr(self._config, "otel_record_content", False)
+                else "",
+                "top_k": candidate_n,
+            },
+            zy={"candidates": len(recalled_docs), "candidate_n": candidate_n},
         ) as sp:
             evidence_list, _ = self._rerank_pipeline.rerank(
                 query=search_query,
@@ -329,6 +384,12 @@ class RagPipeline:
             )
             if sp is not None:
                 sp.set_attribute("zy.kept", len(evidence_list))
+                # 精排的输出才是真正喂给模型的证据，按 RERANKER 约定记在
+                # reranker.output_documents 上 —— 排查「为什么这条没进来」时直接看这张表。
+                for k, v in _documents_attr(
+                    self._config, "reranker", evidence_list, "output"
+                ).items():
+                    sp.set_attribute(k, v)
 
         # 4.1 父子分块去重：命中的是子块，喂的是父块。同一章命中三块时，
         # 三份同样的父块正文只会重复占预算 —— 留分最高的那条即可。
@@ -339,7 +400,7 @@ class RagPipeline:
 
         # 4.5 上下文预算：超出总预算的证据整条丢弃（不截断，半句话比没有更误导），
         # 编号按保留后的顺序重排 —— 否则会出现 [1][3][5]，模型引用会乱。
-        with span("retrieve.budget", **{"zy.candidates": len(evidence_list)}) as sp:
+        with span("retrieve.budget", kind="CHAIN", **{"zy.candidates": len(evidence_list)}) as sp:
             evidence_list, context, ctx_stats = self._fit_budget(evidence_list, max_items=top_k)
             if sp is not None:
                 sp.set_attribute("zy.kept", len(evidence_list))

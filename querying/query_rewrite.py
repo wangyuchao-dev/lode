@@ -35,7 +35,7 @@ class QueryRewriter:
         question = (question or "").strip()
         chat_history = chat_history or []
 
-        model = getattr(self.__llm, "model_name", None) or getattr(self.__llm, "model", "unknown")
+        model = getattr(self._llm, "model_name", None) or getattr(self._llm, "model", "unknown")
         with timed("rewrite", model, len(question or "")) as tr:
             rewrite = self._chain.invoke({"question": question, "chat_history": chat_history})
             tr["output_chars"] = len(rewrite or "")

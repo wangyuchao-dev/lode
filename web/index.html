@@ -48,6 +48,12 @@
     margin-left: 4px;
   }
   .brand .spacer { flex: 1; }
+  .navlink {
+    font-size: 12px; padding: 4px 11px; border-radius: 999px; margin-right: 14px;
+    color: #bcd2f0; text-decoration: none; border: 1px solid rgba(188,210,240,.28);
+    transition: background .15s, border-color .15s;
+  }
+  .navlink:hover { background: rgba(188,210,240,.12); border-color: rgba(188,210,240,.5); }
   .status { font-size: 12px; display: flex; align-items: center; gap: 6px; opacity: .9; }
   .status .dot {
     width: 7px; height: 7px; border-radius: 50%; background: #4ade80;
@@ -184,6 +190,7 @@
       <div class="tagline">Enterprise Knowledge Intelligence Platform</div>
     </div>
     <div class="spacer"></div>
+    <a class="navlink" href="/trace.html" title="看一次上传/一次问答的完整调用链">调用链</a>
     <div class="status">
       <span class="dot" :class="{ off: !online }"></span>
       {{ online ? '服务正常' : '未连接' }}

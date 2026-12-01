@@ -27,7 +27,21 @@ from config.prompts import (
     COMPLAINT_PROMPT,
 )
 from config.setting import QaConfig
+from core.tracing import span
 from querying.pipeline import RagPipeline
+
+
+def _content_attr(config, which: str, text: str) -> dict:
+    """按配置决定要不要把原文写进 span。
+
+    OpenInference 的 input.value / output.value 是 Phoenix、Langfuse 展示
+    「这一次问了什么、答了什么」的唯一来源，缺了它们瀑布图里只有耗时没有内容。
+    但企业知识库的提问本身可能就是敏感信息，而追踪面板的访问控制通常比业务库松，
+    所以默认只记长度，排查内容时把 OTEL_RECORD_CONTENT 打开。
+    """
+    if not getattr(config, "otel_record_content", False):
+        return {}
+    return {which: {"value": (text or "")[:500], "mime_type": "text/plain"}}
 
 
 class Agent:
@@ -313,27 +327,46 @@ class Agent:
     def chat(self, session_id: str, question: str) -> dict[str, Any]:
         """一次性问答：走完 prepare() 后把整段答案取回来"""
         question = (question or "").strip()
-        plan = self.prepare(session_id, question)
+        # 根 span 放在这一层，不放路由层：HTTP 普通/流式、脚本、评测跑批都从这里进，
+        # 埋在这里才能保证「任何入口的 trace 都是一棵完整的树」。
+        # 属性按 OpenInference 命名；问题原文默认不记（企业内部的提问本身可能就是敏感信息），
+        # 需要看内容时把 OTEL_RECORD_CONTENT 打开。
+        with span(
+            "chat",
+            kind="CHAIN",
+            session={"id": session_id},
+            zy={"question_chars": len(question)},
+            **_content_attr(self._config, "input", question),
+        ) as sp:
+            plan = self.prepare(session_id, question)
 
-        if plan["kind"] == "answer":
-            answer = plan["answer"]
-        else:
-            memory = self._get_memory(session_id)
-            if plan["route"] == "rag":
-                raw = self._rag.generate_answer(
-                    question,
-                    memory.build_context(self._config.history_limit),
-                    plan["context"],
-                )
-                # 生成后校验：证据里找不到的错误码/数字/日期一律拦掉换保守话术。
-                # 放在这里而不是流式里，是因为流式已经把字吐给前端了，收不回来。
-                answer, plan["postcheck"] = self._rag.verify(raw, plan["evidence"])
-            elif plan["route"] == "chitchat":
-                answer = self._answer_chitchat(question, memory)
+            if plan["kind"] == "answer":
+                answer = plan["answer"]
             else:
-                answer = self._answer_with_prompt(plan["route"], question, memory)["answer"]
+                memory = self._get_memory(session_id)
+                if plan["route"] == "rag":
+                    raw = self._rag.generate_answer(
+                        question,
+                        memory.build_context(self._config.history_limit),
+                        plan["context"],
+                    )
+                    # 生成后校验：证据里找不到的错误码/数字/日期一律拦掉换保守话术。
+                    # 放在这里而不是流式里，是因为流式已经把字吐给前端了，收不回来。
+                    answer, plan["postcheck"] = self._rag.verify(raw, plan["evidence"])
+                elif plan["route"] == "chitchat":
+                    answer = self._answer_chitchat(question, memory)
+                else:
+                    answer = self._answer_with_prompt(plan["route"], question, memory)["answer"]
 
-        self._remember(session_id, question, answer)
+            self._remember(session_id, question, answer)
+
+            if sp is not None:
+                sp.set_attribute("zy.intent", plan["intent"] or "")
+                sp.set_attribute("zy.route", plan["route"] or "")
+                sp.set_attribute("zy.evidence", len(plan["evidence"] or []))
+                sp.set_attribute("zy.relaxed", bool(plan.get("relaxed")))
+                for k, v in _content_attr(self._config, "output", answer).items():
+                    sp.set_attribute(k, v)
 
         return {
             "answer": answer,

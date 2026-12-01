@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知渊 · 调用链</title>
+<style>
+  :root { --ink:#1a2438; --muted:#5a6472; --line:#e3e9f2; --bg:#f7f9fc; --navy:#0b3d91; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px 28px 40px; background:var(--bg); color:var(--ink);
+         font:14px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+  a { color:var(--navy); text-decoration:none; }
+  a:hover { text-decoration:underline; }
+  .top { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin-bottom:6px; }
+  h1 { font-size:19px; margin:0; }
+  .nav { margin-left:auto; font-size:12.5px; color:var(--muted); }
+  .bar { display:flex; align-items:center; gap:14px; flex-wrap:wrap;
+         font-size:12.5px; color:var(--muted); margin-bottom:18px; }
+  .dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:5px; }
+  button { font:inherit; font-size:12.5px; padding:4px 12px; border-radius:6px;
+           border:1px solid var(--line); background:#fff; color:var(--ink); cursor:pointer; }
+  button:hover { border-color:#c3d2e8; background:#f4f8ff; }
+  .empty { background:#fff; border:1px dashed var(--line); border-radius:10px;
+           padding:34px; text-align:center; color:var(--muted); font-size:13.5px; }
+  .trace { background:#fff; border:1px solid var(--line); border-radius:10px;
+           margin-bottom:16px; overflow:hidden; }
+  .thead { display:flex; align-items:center; gap:12px; padding:12px 16px;
+           border-bottom:1px solid var(--line); background:#fbfcfe; }
+  .thead b { font-size:14.5px; }
+  .tid { font-family:ui-monospace,Consolas,monospace; font-size:11.5px;
+         color:var(--muted); background:#eef2f8; padding:2px 7px; border-radius:5px; }
+  .tot { margin-left:auto; font-weight:600; font-variant-numeric:tabular-nums; }
+  .grid { padding:10px 16px 16px; }
+  .row { display:grid; grid-template-columns:minmax(200px,320px) 88px 1fr;
+         align-items:center; gap:10px; height:30px; cursor:pointer; }
+  .row:hover { background:#f3f7ff; }
+  .nm { font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+        padding-left:calc(var(--d,0) * 20px); }
+  .k { display:inline-block; font-size:10px; padding:1px 0; border-radius:4px; width:80px;
+       text-align:center; color:#fff; margin-right:8px; vertical-align:1px; }
+  .dur { font-family:ui-monospace,Consolas,monospace; font-size:12px;
+         color:var(--muted); text-align:right; font-variant-numeric:tabular-nums; }
+  .bar2 { position:relative; height:16px; }
+  .bar2 i { position:absolute; top:0; height:16px; border-radius:3px; opacity:.85; }
+  .bar2 i:hover { opacity:1; }
+  .meta { padding:4px 0 10px 26px; font-size:11.5px; color:var(--muted); display:none;
+          font-family:ui-monospace,Consolas,monospace; white-space:pre-wrap; word-break:break-all; }
+  .row.open + .meta { display:block; }
+</style>
+</head>
+<body>
+
+<div class="top">
+  <h1>知渊 · 调用链</h1>
+  <div class="nav"><a href="/">← 回到对话页</a></div>
+</div>
+
+<div class="bar">
+  <span><span class="dot" id="dot" style="background:#94a3b8"></span><span id="state">连接中…</span></span>
+  <span id="stat"></span>
+  <span style="margin-left:auto">
+    <label style="cursor:pointer"><input type="checkbox" id="auto" checked> 自动刷新（5s）</label>
+    <button id="refresh" style="margin-left:10px">立即刷新</button>
+  </span>
+</div>
+
+<div id="app"></div>
+
+<div class="empty" id="empty" style="display:none"></div>
+
+<script>
+const COLOR = {"CHAIN":"#3b82f6","RETRIEVER":"#10b981","RERANKER":"#f59e0b",
+               "EMBEDDING":"#8b5cf6","LLM":"#ef4444","TOOL":"#06b6d4","AGENT":"#ec4899"};
+const TITLE = {"chat":"一次问答","ingest.document":"一次建库"};
+const $ = id => document.getElementById(id);
+
+function ms(t){ return new Date(t).getTime(); }
+
+function group(spans){
+  const by = new Map();
+  for (const s of spans){
+    const tid = s.context.trace_id;
+    if (!by.has(tid)) by.set(tid, []);
+    by.get(tid).push(s);
+  }
+  const out = [];
+  for (const [tid, list] of by){
+    const start = Math.min(...list.map(s => ms(s.start_time)));
+    const end = Math.max(...list.map(s => ms(s.end_time)));
+    const kids = new Map();
+    for (const s of list){
+      const p = s.parent_id || "";
+      if (!kids.has(p)) kids.set(p, []);
+      kids.get(p).push(s);
+    }
+    for (const v of kids.values()) v.sort((a,b) => ms(a.start_time) - ms(b.start_time));
+    const rows = [];
+    const walk = (span, depth) => {
+      const at = span.attributes || {};
+      rows.push({
+        name: span.name, depth,
+        kind: at["openinference.span.kind"] || "",
+        offset: ms(span.start_time) - start,
+        dur: ms(span.end_time) - ms(span.start_time),
+        attrs: at,
+      });
+      for (const c of kids.get(span.context.span_id) || []) walk(c, depth + 1);
+    };
+    for (const r of kids.get("") || []) walk(r, 0);
+    out.push({ tid, total: end - start, rows, root: rows.length ? rows[0].name : "?" });
+  }
+  return out;
+}
+
+function render(spans){
+  const traces = group(spans);
+  const app = $("app"), empty = $("empty");
+  app.innerHTML = "";
+  if (!traces.length){
+    empty.style.display = "block";
+    return;
+  }
+  empty.style.display = "none";
+  for (const t of traces.slice(0, 30)){
+    const box = document.createElement("div"); box.className = "trace";
+    const head = document.createElement("div"); head.className = "thead";
+    head.innerHTML = `<b>${TITLE[t.root] || t.root}</b>`
+      + `<span class="tid">${t.root} · ${t.tid.slice(2,10)}</span>`
+      + `<span class="tot">${t.total.toFixed(1)} ms · ${t.rows.length} spans</span>`;
+    box.appendChild(head);
+
+    const grid = document.createElement("div"); grid.className = "grid";
+    for (const r of t.rows){
+      const c = COLOR[r.kind] || "#94a3b8";
+      const row = document.createElement("div"); row.className = "row";
+      row.style.setProperty("--d", r.depth);
+      const nm = document.createElement("div"); nm.className = "nm"; nm.title = r.name;
+      nm.innerHTML = (r.kind ? `<span class="k" style="background:${c}">${r.kind}</span>` : "") + r.name;
+      const dur = document.createElement("div"); dur.className = "dur";
+      dur.textContent = r.dur < 0.05 ? "<0.1 ms" : r.dur.toFixed(1) + " ms";
+      const bar = document.createElement("div"); bar.className = "bar2";
+      const i = document.createElement("i");
+      i.style.left = (r.offset / (t.total || 1) * 100) + "%";
+      i.style.width = Math.max(r.dur / (t.total || 1) * 100, 0.35) + "%";
+      i.style.background = c;
+      bar.appendChild(i);
+      row.append(nm, dur, bar);
+
+      const meta = document.createElement("div"); meta.className = "meta";
+      const keys = Object.keys(r.attrs);
+      meta.textContent = keys.length
+        ? keys.map(k => k + " = " + String(r.attrs[k]).slice(0, 160)).join("\n")
+        : "(无属性)";
+      row.onclick = () => row.classList.toggle("open");
+      grid.append(row, meta);
+    }
+    box.appendChild(grid);
+    app.appendChild(box);
+  }
+}
+
+let timer = null;
+async function load(){
+  try {
+    const res = await fetch("/api/traces?limit=400", {cache:"no-store"});
+    const data = await res.json();
+    const spans = data.spans || [];
+    $("dot").style.background = data.enabled ? "#10b981" : "#f59e0b";
+    $("state").textContent = data.enabled ? "追踪已启用" : "追踪未启用";
+    $("stat").textContent = spans.length
+      ? `最近 ${spans.length} 个 span · ${new Date().toLocaleTimeString()}`
+      : (data.hint || "");
+    if (data.enabled && spans.length) render(spans);
+    else if (data.enabled){
+      $("app").innerHTML = "";
+      const e = $("empty"); e.style.display = "block";
+      e.textContent = data.hint || "还没有数据：先去对话页问一个问题";
+    } else {
+      $("app").innerHTML = "";
+      const e = $("empty"); e.style.display = "block";
+      e.textContent = data.hint || "追踪未启用";
+    }
+  } catch (err) {
+    $("dot").style.background = "#ef4444";
+    $("state").textContent = "接口不可用";
+    $("stat").textContent = String(err).slice(0, 80);
+  }
+}
+
+$("refresh").onclick = load;
+$("auto").onchange = e => {
+  if (timer) { clearInterval(timer); timer = null; }
+  if (e.target.checked) timer = setInterval(load, 5000);
+};
+load();
+timer = setInterval(load, 5000);
+</script>
+</body>
+</html>
