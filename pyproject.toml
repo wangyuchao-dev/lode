@@ -88,7 +88,7 @@ omit = [
 ]
 
 [tool.coverage.report]
-# 当前实测 73%；门槛定 65 —— 留出重构时的正常波动，
+# 当前实测 74.95%（pytest --cov，与 CI 同一条命令）；门槛定 65 —— 留出重构时的正常波动，
 # 又能挡住「新加一堆没测的代码把覆盖率拖垮」
 fail_under = 65
 show_missing = true

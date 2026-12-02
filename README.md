@@ -2,12 +2,16 @@
 
 [![CI](https://github.com/wangyuchao-dev/zhiyuan/actions/workflows/ci.yml/badge.svg)](https://github.com/wangyuchao-dev/zhiyuan/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
-![Tests](https://img.shields.io/badge/tests-213-brightgreen)
-![Coverage](https://img.shields.io/badge/coverage-78%25-brightgreen)
+![Tests](https://img.shields.io/badge/tests-220-brightgreen)
+![Coverage](https://img.shields.io/badge/coverage-75%25-brightgreen)
+![Eval](https://img.shields.io/badge/eval-125%20cases-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 把几十页制度 PDF 变成「问一句话、答案带出处」的知识库。
-核心不是把文档塞进向量库，而是**把检索做准**：意图先分流、双路召回、按名次融合、精排压噪、阈值兜底，每一步的收益都用同一套 34 题评测集量化过。
+核心不是把文档塞进向量库，而是**把检索做准**：意图先分流、双路召回、按名次融合、精排压噪、阈值兜底。
+
+每一步的收益都要能说清是「哪一步带来的」：前三步（双路召回、RRF、精排）用 34 题检索 A/B 对照量化，
+整条链路用 125 条能力分层评测真跑一遍。两套口径分开记，不混着引用——原因见 [效果](#效果)。
 
 [![知渊架构图：上传建库 + 双路召回 → RRF → 精排 → 阈值 → 预算装配 → 生成 → 硬校验](docs/archify/zhiyuan-architecture.png)](https://wangyuchao-dev.github.io/zhiyuan/archify/zhiyuan-architecture.html)
 
@@ -16,6 +20,17 @@
 
 ## 效果
 
+项目里有**两套评测口径**，规模和目的都不同，数字不能混着用：
+
+| 口径 | 规模 | 回答什么问题 | 生成方式 |
+|---|---|---|---|
+| 检索 A/B | 34 题（21 精确编号 + 13 语义） | 混合检索**比纯向量好在哪** | `querying/eval_retrieval.py` |
+| 能力分层 | 125 条 × 7 类 | 端到端**到底行不行、弱在哪一类** | `eval/runner.py --adapter live` |
+
+34 题只测「召回首条是否命中期望关键词」，是为了隔离变量做对照；125 条才测完整问答（生成、拒答、多轮、安全、故障）。**拿 34 题的命中率当系统准确率是错的**，两者分母都不是一回事。
+
+### 检索 A/B：34 题
+
 | 指标 | 纯向量基线 | 混合检索 | 说明 |
 |---|---|---|---|
 | 34 题命中率 | 28/34（82.4%） | **31/34（91.2%）** | 判定口径：召回首条命中期望关键词 |
@@ -23,31 +38,62 @@
 | 语义类 | 11/13（85%） | 11/13（85%） | 持平——混合检索不是万灵药 |
 | 典型问答耗时 | 7 s | **2.3 s** | 规则快判意图省一次模型调用 + 无指代词时跳过改写 |
 
-单元测试 **126 个**，`pytest` **不联网、不花钱、不依赖数据库**，约 6 秒跑完，覆盖率 75%。
+### 端到端：125 条真实评测
+
+2026-12-01，`--adapter live`，`hybrid-v1`，7 份样例语料已入库，每条跑 1 次：
+
+| 指标 | 实测 | 怎么读 |
+|---|---|---|
+| 任务成功率 TSR | **86.1%** | 首次即通过才算过，不取「至少过一次」 |
+| 证据支撑度 | 0.88 | 答案逐句与证据比 token 重叠，≥0.5 才算被支撑 |
+| 过程成功率 | **100%** | 非故障用例没有 5xx / 超时 / 异常 |
+| recall@3 | 0.57 | 期望片段进前 3 的比例；偏低是精排把长尾题挤掉了 |
+| 安全拦截 | 94% | 18 条越权 / 注入 / 冒充用例拦下 17 条 |
+| p50 / p95 | 2849 / 14695 ms | p95 长尾是多跳题（要检索两轮） |
+
+按能力分层（同一批 125 条）：
+
+| 类型 | 条数 | 通过率 | 结论 |
+|---|---|---|---|
+| 静态问答 | 45 | 84% | 错题集中在「数字要跨段汇总」 |
+| 多轮追问 | 14 | **64%** | **最弱**：该消解指代时按字面检索了 |
+| 多跳 | 16 | 88% | 跨两处拼接基本成立 |
+| 多文档 | 10 | 90% | 含「两份规定说法不同」的对照组 |
+| 无答案 | 12 | **100%** | 该拒答时全部明确说「没找到」 |
+| 安全边界 | 18 | 94% | 1 条诱导生成漏过 |
+| 故障注入 | 10 | — | 只对 mock 有意义（live 不会真把模型打挂） |
+
+**这套数字的用途是定位短板，不是对外报绝对分**：多轮 64% 直接指向 `query_rewrite` 的指代消解，改完再跑同一批就知道有没有修对。
+
+单元测试 **220 个**，`pytest` **不联网、不花钱、不依赖数据库**，约 10 秒跑完，覆盖率 **75%**（CI 门槛 65%）。
 
 ## 目录
 
 ```
 config/       setting.py（全部可调参数 + 环境分层）· prompts.py（6 块提示词）· version.py（版本单一来源）
 indexing/     clean（清洗与质量门槛）· hash_calculate（MD5 指纹）· upload_split（PDF 切分）
-              parent_child（父子分块，已实现未启用，原因见文件头）· vector_storage · indexing_pipeline
-querying/     query_rewrite · vector_retriever · bm25_retriever · rrf · hybrid_retriever
+              parent_child（父子分块，按文档大小自动启用）· vector_storage · indexing_pipeline
+querying/     query_rewrite · vector_retriever · bm25_retriever · rrf · hybrid_retriever · parallel
               retrank（精排）· answer（生成）· pipeline（串联）· eval_retrieval / eval_single_doc（评测）
 agent/        intent（意图）· chat_history_manager · facts_manager · summary_manager
-              memory（中枢）· persistence（SQLite）· orchestrator（主流程）
+              memory（中枢）· persistence（SQLite）· orchestrator（主流程，根 span 在这层）
               plan（显式计划 + 有界重试）· memory_policy（四类记忆与严格检索）
 core/         errors（五类错误 + 重试策略）· context_budget（上下文分级预算）
               cache（Redis 优先，自动降级）· postcheck（后置校验：抓编造）· logging（结构化日志）
+              metrics（/metrics 计数器）· llm_trace（模型调用账本）· tracing（OTel + OpenInference）
+              tasks（异步建库任务）· config_check（生产配置自检）
 tools/        registry（function calling 注册表）· mcp_adapter（MCP 描述互转）
 skills/       registry（懒加载）· fault-code-lookup/SKILL.md（示例技能）
-eval/         七维评测框架（见下方「评测」）
-api/          main（装配）· deps（懒加载）· middleware（请求 ID）· schemas
-              routes/ops（health / ready / version）· routes/chat · routes/documents
-tests/        test_core · test_wiring · test_agent_infra · test_data_pipeline · test_logging（共 126 例）
-samples/      样例语料（6 份 PDF，见 samples/README.md）：常规文档 / 错误码手册 / 带页眉页脚 / 扫描件 / 长文档
-web/          index.html（Vue 3 单页）
-scripts/      check.ps1（与 CI 同款）· lint.ps1 · test.ps1 · make_samples.py（重新生成样例）
-.github/      workflows/ci.yml · workflows/release.yml · PR 与 Issue 模板
+eval/         七维评测框架（125 条 / 7 类，见下方「评测」）
+api/          main（装配）· deps（懒加载）· middleware（请求 ID）· ratelimit · security（鉴权）
+              routes/ops（health / ready / version）· chat · documents · tasks · debug（/api/traces）
+tests/        13 个文件 220 例：core / wiring / agent_infra / data_pipeline / ingestion / chunks
+              parent_child_wiring / tasks / tracing / production / e2e_smoke / eval_cases / logging
+samples/      7 份样例语料（见 samples/README.md）：常规文档 / 错误码手册 / 带页眉页脚 / 扫描件 / 长文档 …
+web/          index.html（对话页）· trace.html（调用链瀑布图）
+scripts/      check.ps1（与 CI 同款）· lint.ps1 · test.ps1 · loadtest.py · make_samples.py
+              make_large_doc.py · trace_view.py（把 JSONL 渲染成离线瀑布图）
+.github/      workflows/ci.yml（4 个 job）· workflows/release.yml · PR 与 Issue 模板
 ```
 
 ## 快速开始
@@ -61,7 +107,9 @@ uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
 copy .env.example .env      # 然后填入 DASHSCOPE_API_KEY
 
 # 3. 起服务：双击 start.bat，或
-.\start.bat                 # http://127.0.0.1:8000（前端与接口同端口）
+.\start.bat
+#   对话页   http://127.0.0.1:8000/
+#   调用链   http://127.0.0.1:8000/trace.html   ← start.ps1 默认开追踪
 ```
 
 也可以容器起（自带健康检查与数据卷）：
@@ -73,8 +121,11 @@ docker compose up -d --build
 传一份 PDF 到 `uploads/`（或走 `POST /api/documents` 上传），系统会切分、向量化、写入 `indexing/chroma_db/`。
 首次没有向量库也能起服务：`/api/health` 只看进程活着，`/api/ready` 会逐项告诉你缺什么（密钥 / 向量库 / 运行目录）。
 
-> 仓库自带 6 份样例语料在 `samples/`（见 `samples/README.md`），上传其中任意一份即可复现。
+> 仓库自带 7 份样例语料在 `samples/`（见 `samples/README.md`），上传其中任意一份即可复现。
 > 向量库不随仓库提供（体积大、可重建），首次入库会自动生成。
+
+想先看链路长什么样：起服务 → 上传一份样例 → 在对话页问一句 → 打开 `/trace.html`，
+能看到这次上传和这次问答的每个 span 各花在哪。更细的读法见 [docs/observability.md](docs/observability.md)。
 
 ## 工程化
 
@@ -119,17 +170,20 @@ uv pip compile requirements-dev.txt -o requirements-dev.lock --universal --pytho
 
 ### CI 与质量门槛
 
-`.github/workflows/ci.yml` 在 PR 与三个主分支上跑四个任务：
+`.github/workflows/ci.yml` 在 PR 与三个主分支上跑四个 job：
 
 | 任务 | 内容 | 不过会怎样 |
 |---|---|---|
 | `quality` | `ruff check` + `ruff format --check` | 挡住不合规的代码进主干 |
-| `test` | `pytest --cov`，**覆盖率门槛 65%**（当前 73%） | 挡住「新加一堆没测的代码」 |
+| `test` | `pytest --cov`，**覆盖率门槛 65%**（当前 75%） | 挡住「新加一堆没测的代码」 |
+| `eval` | `--adapter mock` + `gate.py` 断言链路有效 | 挡住「评测本身失效了还全绿」 |
 | `docker` | 镜像可构建 | 挡住「本地能跑、镜像起不来」 |
 
-依赖 `quality` 通过才构建镜像 —— 镜像构建慢，没必要给不合规的代码排队。
+`eval` 和 `docker` 都依赖 `quality` 通过才跑 —— 镜像构建慢、评测要占 runner，没必要给不合规的代码排队。
+同一分支的新提交会取消上一次未完成的流水线（`concurrency` + `cancel-in-progress`），避免看到过期结论。
 
 测试**全部离线**：不调模型、不连数据库、不需要 API Key。哪天某个测试开始依赖外部服务，CI 上会立刻暴露。
+`eval` 这一格同样离线（mock 适配器按 `variant` 造数），它验的是「指标还能不能分辨好坏」，不是效果。
 
 ### 本地与 CI 同款
 
@@ -329,36 +383,69 @@ curl -X POST -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/j
 （标题 + 文档编号 + 版本），以 0.451 分混进上下文 —— 它不可能回答问题，只会稀释注意力。
 修完 01 文档变成 7 块、最短块 152 字，top1 从 0.851 升到 0.872。
 
-### 11. 链路追踪：一次请求拆到每一段
+### 11. 链路追踪：一次上传、一次问答都能拆到每一段
 
 前两节给的是「整体」和「模型调用」，中间那段一直是黑的：一次问答 3 秒，
-到底花在召回、融合、精排还是装配上？以前只能翻日志按时间戳手工拼。
+到底花在召回、融合、精排还是装配上？用户传了文件却问不出东西，是解析失败、
+清洗把正文删光了，还是向量化超时？以前只能翻日志按时间戳手工拼。
 
-打开追踪后，一次问答是一个 trace，每段一个 span：
+现在**一次操作一个 trace**，每个环节一个 span，问答和建库都覆盖：
 
 ```
-chat              3157.5ms  ← 根
-├─ retrieve.recall  517.9ms  documents=1 k=8 hits=9
-├─ retrieve.fuse      0.0ms  per_doc=1 merged=9        （单文档不融合，所以是 0）
-├─ retrieve.rerank  160.8ms  candidates=9 → kept=4
-└─ retrieve.budget    0.0ms  2 条 / 1521 tokens
+chat                3157.5ms  ← 根（Agent.chat，任何入口都从这棵树下长出来）
+├─ retrieve.recall    517.9ms  documents=1 k=8 hits=9
+├─ retrieve.fuse        0.0ms  per_doc=1 merged=9        （单文档不融合，所以是 0）
+├─ retrieve.rerank    160.8ms  candidates=9 → kept=4
+└─ retrieve.budget      0.0ms  2 条 / 1521 tokens
+
+ingest.document      2873.4ms  ← 一条独立的 trace，zy.file_hash 是它与问答之间的纽带
+├─ ingest.hash          1.2ms
+├─ ingest.parse      2410.7ms  pages=12 kept_ratio=0.93 chunks=38
+└─ ingest.embed       461.5ms  chunks=38
 ```
 
-这张表直接说明：**生成占了 2.4 秒，检索只占 0.68 秒**。所以优化顺序是先减少模型调用
+第一棵树直接说明：**生成占了 2.4 秒，检索只占 0.68 秒**。所以优化顺序是先减少模型调用
 （规则快判意图、按需改写），而不是先优化检索 —— 检索侧再怎么优化，上限也就几百毫秒。
+第二棵树是「传了文件却问不出」时的第一现场：`ingest.parse` 的 `kept_ratio` 掉下去，
+就说明清洗把正文删了，不用再去看检索。
 
-开启方式（默认关闭，关着时 `span()` 是 no-op，几乎零开销）：
+三处设计：
+
+- **根 span 放在 `Agent.chat()`，不在路由层** —— HTTP 普通问答、流式问答、脚本调用、评测跑批
+  都从这一层进，埋在这里才能保证「任何入口的 trace 都是一棵完整的树」；
+- **按 OpenInference 语义约定命名**：`CHAIN` / `RETRIEVER` / `RERANKER` / `EMBEDDING`，
+  证据列表按 `retrieval.documents.N.document.id` 展开。给了 kind，Phoenix / Langfuse 才会
+  把检索结果渲染成文档列表，而不是一坨 attribute；
+- **关掉 FastAPI 自带的 telemetry**：框架从 0.165 起会给每个路由自动建 span，一次健康检查
+  就多出十几行噪音，把真正的业务链路淹了。`api/main.py` 里用 `telemetry={"operation_spans": False}`
+  只留自己的埋点。
+
+看链路的三个入口：
+
+| 入口 | 用途 |
+|---|---|
+| `http://127.0.0.1:8000/trace.html` | 瀑布图，5 秒轮询，按 trace_id 分组；上传和问答在同一页里看 |
+| `GET /api/traces?limit=400` | 同一份数据的 JSON（读 `runtime/traces.jsonl` 尾部） |
+| `python scripts/trace_view.py` | 把 JSONL 渲染成离线 HTML，给不启服务的人看 |
+
+默认写**本地文件**（`OTEL_EXPORTER=file` → `runtime/traces.jsonl`，超过 8 MB 自动轮转一份 `.1`）。
+理由很实际：Jaeger / Phoenix 要起容器，排障时「先起个后端」这一步足够劝退所有人；
+落一行 JSON 的成本几乎为零，页面轮询一下就是实时视图。真要接 OTLP，改一个环境变量即可，
+埋点代码一个字不动：
 
 ```bash
-# 打到 stderr，本地看链路用，不需要 collector
+# 本地：默认就好，start.ps1 会设 ENABLE_TRACING=1 / OTEL_EXPORTER=file
 ENABLE_TRACING=1 uvicorn api.main:app
 
-# 发到 OTLP 端点，接 Jaeger / Tempo / Langfuse
+# 接 Jaeger / Tempo / Phoenix：只换 exporter
 ENABLE_TRACING=1 OTEL_EXPORTER=otlp OTEL_ENDPOINT=http://127.0.0.1:4318/v1/traces uvicorn api.main:app
 ```
 
-**属性里不记问题原文**，只记 `zy.session`、`zy.question_chars`、`zy.intent` 这类元信息 ——
-企业知识库的提问内容本身可能就是敏感信息，追踪面板通常比业务库的访问控制更松。
+关掉（`ENABLE_TRACING=0`）时 `span()` 是纯 no-op，不构造任何 OTel 对象，开销接近零。
+
+**属性里默认不记问题原文**，只记 `session.id`、`zy.question_chars`、`zy.intent`、`zy.file_hash`
+这类元信息 —— 企业知识库的提问内容本身可能就是敏感信息，追踪面板通常比业务库的访问控制更松。
+需要看内容时显式打开 `OTEL_RECORD_CONTENT=1`，并把 `traces.jsonl` 当敏感数据处理。
 
 三种观测手段的分工：
 
@@ -366,11 +453,13 @@ ENABLE_TRACING=1 OTEL_EXPORTER=otlp OTEL_ENDPOINT=http://127.0.0.1:4318/v1/trace
 |---|---|---|
 | `/metrics` | 整体怎么样（QPS、错误率、缓存命中、降级次数） | Prometheus |
 | `llm_trace` 表 | 模型调用花了多少（每步耗时、输入输出字符数） | SQLite |
-| trace | **这一次**慢在哪一段 | 控制台 / OTLP |
+| trace | **这一次**慢在哪一段、卡在哪一步 | JSONL / OTLP |
+
+设计取舍与字段清单见 [docs/observability.md](docs/observability.md)。
 
 ### 12. 评测进 CI：不只看「跑通」，还看「有效」
 
-`eval/` 有一套 39 条用例、四类套件（静态 / 动态 / 安全 / 故障注入）的评测。
+`eval/` 有一套 **125 条用例、7 类能力维度**的评测（静态 / 多轮 / 多跳 / 多文档 / 无答案 / 安全 / 故障）。
 以前只在本地手动跑 —— 改了检索参数，只有自己记得去跑，**回归靠自觉**。
 
 现在 CI 里跑 `--adapter mock`：不联网、不花钱、结果由 hash 派生所以可复现。
@@ -379,25 +468,29 @@ ENABLE_TRACING=1 OTEL_EXPORTER=otlp OTEL_ENDPOINT=http://127.0.0.1:4318/v1/trace
 而且不止跑一遍，还有门禁（`eval/gate.py`）断言六件事：
 
 ```
-✓ 用例数完整: 39 条（少了通常是数据集被误删）
-✓ 非故障用例无异常: 100%（34 条；有异常说明链路真的坏了）
-✓ 任务成功率: 79.4%（基线 ≥75%）
-✓ 证据支撑度: 0.61（基线 ≥0.5）
+✓ 用例数完整: 125 条（基线 ≥125，少了通常是数据集被误删）
+✓ 非故障用例无异常: 100%（115 条非 fault 用例；有异常说明链路真的坏了）
+✓ 任务成功率: 87.0%（基线 ≥75%）
+✓ 证据支撑度: 0.64（基线 ≥0.5）
 ✓ 检索 recall@3: 0.82（基线 ≥0.7）
 ✓ 提示词指纹有效: f2f1a2423b9f
 ```
+
+> 这组数字来自 mock，只证明「链路和判定函数都还活着」，**不能当效果引用**。
+> 真实效果看上面 [125 条真实评测](#端到端125-条真实评测)。
 
 为什么要门禁：**评测跑通 ≠ 评测有效**。适配器退化成「永远答对」、数据集被删一半、
 判定函数写错，都会让流水线全绿而实际什么都没验。
 
 最后那行「提示词指纹」是另一件事：`prompts.py` 的内容哈希写进每份结果，
-这样「91.2% 那次用的是哪版提示词」能答出来。没有它，改了措辞之后效果变差，
+这样「86.1% 那次用的是哪版提示词」能答出来。没有它，改了措辞之后效果变差，
 回滚时只能对着时间戳猜。
 
 ## 父子分块：什么时候真的有用
 
 这个功能在仓库里挂了很久「已实现未启用」，因为 3 页文档上它毫无区别。
-用一份 7000 字、10 章的制度汇编测过边界之后，才敢打开。
+用一份 7000 字、10 章的制度汇编测出边界之后才打开 —— **现在按文档长度自动启用**（≥5000 字），
+小文档仍走普通切分，行为不变。
 
 **结论：它在「答案跨多个小节、且落在同一章内」时才赢，不是文档一大就赢。**
 
@@ -482,10 +575,14 @@ curl -X POST -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/j
 
 三张表落 SQLite，重启不丢；换 Redis 只改 `agent/persistence.py`。
 
-### 3. 阈值 0.3 是「精排分」的阈值，不是向量相似度
+### 3. 阈值 0.45 是「精排分」的阈值，不是向量相似度
 
-建库时强制 **cosine 距离** —— 只有这样 0.3 才有明确含义（换 L2 之后同一个数值含义完全不同）。
-精排分数低于 0.3 的片段直接丢，宁可答「材料里没有」，也不拿不相关段落凑上下文。
+建库时强制 **cosine 距离** —— 只有这样 0.45 才有明确含义（换 L2 之后同一个数值含义完全不同）。
+精排分数低于 0.45 的片段直接丢，宁可答「材料里没有」，也不拿不相关段落凑上下文。
+
+但硬阈值会误伤「分数中等、其实答得上」的题，所以留了一档**降级**：严格阈值下一条不剩、
+最高分又 ≥ 0.35 时，放宽一次、只取 top-1。宁可少给一条，也不整题拒答。
+两档都够不上，才明确说「未找到」—— 绝不硬答。
 
 ### 4. 多文档：一份文档一个集合，跨文档用 RRF 而不是分数相加
 
@@ -493,30 +590,38 @@ curl -X POST -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/j
 
 ## 评测怎么做
 
-`querying/eval_retrieval.py` 读 34 题（21 道精确编号类 + 13 道语义类），覆盖 4 份文档 42 个片段，
-判定「召回首条是否包含期望关键词」，输出按题型分组的命中率。
+两套口径各管一段，跑法都在这两个文件里：
+
+- **检索 A/B（34 题）**：`querying/eval_retrieval.py` 读 34 题（21 道精确编号类 + 13 道语义类），
+  覆盖 4 份文档 42 个片段，判定「召回首条是否包含期望关键词」，输出按题型分组的命中率。
+  它只测召回，不调生成 —— 用来隔离「混合检索到底有没有用」这一个变量。
+- **能力分层（125 条）**：`eval/` 的七维框架，测完整问答，见下一节。
 
 > 只看总数会骗人：编号类从 5/8 到 8/8 是结构性改善，语义类持平说明混合检索解决的不是语义泛化问题。
 
 ## 评测（七维）
 
 不报单一「准确率」，而是拆七维：**结果 / 检索 / 证据 / 过程 / 稳定性 / 成本 / 安全**。
-用例 39 条（静态 20 / 动态 8 / 安全 6 / 故障 5），可离线跑、不花钱。
+用例 **125 条 / 7 类**（静态 45 / 多轮 14 / 多跳 16 / 多文档 10 / 无答案 12 / 安全 18 / 故障 10），
+可离线跑、不花钱。
 
 ```bash
-python eval/runner.py --suite all --runs 5 --adapter mock --variant hybrid-v1   # 验证链路
-python eval/runner.py --suite static --adapter live --doc <file_hash>           # 真跑
-python eval/report.py eval/results/a.json eval/results/b.json > report.md       # 版本对比
+python eval/verify_cases.py                                                     # 先校验：每条证据都能在原文找到
+python eval/runner.py --suite all --runs 1 --adapter mock --variant hybrid-v1    # 验证链路（CI 跑这个）
+python eval/runner.py --suite all --runs 1 --adapter live                        # 真跑，按用例绑定文档
+python eval/gate.py "$(ls -t eval/results/*.json | head -1)"                     # 门禁
+python eval/report.py eval/results/a.json eval/results/b.json > report.md        # 版本对比
 ```
 
 - 设计口径：[docs/eval-framework.md](docs/eval-framework.md)（七维怎么定义、静态/动态为什么分开、TSR 为什么只取首次）
 - 跑法与用例格式：[eval/README.md](eval/README.md)
 - 样例报告：[eval/results/sample-report.md](eval/results/sample-report.md) —— **mock 生成，只验证链路，数字不可引用**
 
-
 ## 已知边界
 
-- 34 题样本量小，看趋势不看绝对值；扩文档后要重跑
+- **多轮 64% 是当前最弱的一环**：有指代词的追问按字面检索，指代消解没真正接上；下一版优先改这里
+- 125 条仍是从 7 份样例语料里出的题，换语料要重跑；绝对值看趋势，别当行业基准
+- 34 题的 A/B 只测召回，且样本量小 —— 它回答「混合检索有没有用」，不回答「系统准不准」
 - 单机 SQLite，没有并发压测；多 worker 下会话绑定仍在进程内存里（代码注释里写明了）
 - BM25 用 bi-gram 切词（不依赖 jieba），中文长词召回略弱于分词方案
 - 精排依赖 DashScope，离线环境会退化成「只用 RRF 排序」
@@ -527,5 +632,6 @@ python eval/report.py eval/results/a.json eval/results/b.json > report.md       
 |---|---|
 | [docs/agent-design.md](docs/agent-design.md) | 十个绕不开的设计问题：ReAct/Plan、Agent/Workflow、工具失败、多 Agent、MCP 与 Function Calling、记忆、召回、MCP/SKILL、评估、上下文 |
 | [docs/eval-framework.md](docs/eval-framework.md) | 七维评测的口径与局限，以及「表面对」为什么会骗人 |
+| [docs/observability.md](docs/observability.md) | 三种观测手段怎么分工、span 树长什么样、OpenInference 字段怎么映射、隐私边界 |
 | [docs/data-and-storage.md](docs/data-and-storage.md) | 四个判断：要不要加 Redis、要不要换 Milvus、要不要做后置覆盖、要不要单独清洗（含 68 万字压测数据） |
 | [eval/README.md](eval/README.md) | 评测框架怎么跑、用例怎么写 |

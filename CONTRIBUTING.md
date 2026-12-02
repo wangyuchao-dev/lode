@@ -28,7 +28,7 @@ hotfix/xxx ───┘         (CI)     (CI)    (CI + 打 tag 出镜像)
 `main` 与 `test` 都应开启：
 
 - Require a pull request before merging（禁止直推）
-- Require status checks to pass（勾选 CI 的 `quality` / `test`）
+- Require status checks to pass（勾选 CI 的 `quality` / `test` / `eval`）
 - Require branches to be up to date before merging
 - Do not allow bypassing the above settings
 
@@ -96,6 +96,27 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1    # 测试 + 覆盖
 - [ ] 没有把 `.env`、真实 Key、内网地址、真实文档内容提交进去
 - [ ] 改了对外接口时，同步更新 README 与 `docs/`
 - [ ] 改了版本号时，`config/version.py`、`pyproject.toml`、`CHANGELOG.md` 三处一致
+
+## 文档里的数字必须能指回一条命令
+
+这套文档里出现了不少数字（测试数、覆盖率、125 条评测的各维指标）。它们全部有个硬要求：
+**任何一个数字，都要能说出它是哪条命令、哪一天、什么配置跑出来的。** 做不到就删掉，不要写「大约」「接近」。
+
+| 数字 | 唯一来源 | 什么时候重算 |
+|---|---|---|
+| 测试数 / 覆盖率 | `pytest --cov`（与 CI 同一条命令） | 每次加删测试 |
+| 34 题命中率 | `python querying/eval_retrieval.py` | 改检索参数后 |
+| 125 条各维指标 | `python eval/runner.py --runs 1 --adapter live` 后跑 `report.py` | 改检索 / 生成 / 提示词后 |
+| 门禁基线值 | `python eval/gate.py <最新结果>` 的实际输出 | 门禁规则调整时 |
+
+为什么较真：文档里一个过期的 `126 个测试`，会让读的人以为「他连自己的项目都没跑过」。
+**数字过期和数字造假，在第一眼观感上没有区别。**
+
+另外两条约定：
+
+- mock 跑出来的数字**一律标注不可引用**，只用来证明链路有效；
+- 两套评测口径（34 题检索 A/B、125 条能力分层）不能混着写，前者只证明「某一步改动有效」，
+  后者才是端到端效果 —— 混用是这类项目最常见的数字误用。
 
 ## 发布流程
 
