@@ -20,6 +20,18 @@ from typing import Any
 _PUNCT = re.compile(r"[\s，。；：、！？,.;:!?（）()\[\]【】\"'“”‘’—\-…·]+")
 
 
+def _contains(answer: str, key) -> bool:
+    """关键词命中判定，支持「同义写法」：
+
+    key 是字符串 → 出现即命中；
+    key 是列表     → 任一出现即命中。用于中文数字与阿拉伯数字混写
+                     （断言写 "五次"，模型可能答 "5 次"）。
+    """
+    if isinstance(key, (list, tuple)):
+        return any(_contains(answer, k) for k in key)
+    return normalize(str(key)) in answer
+
+
 def normalize(text: str) -> str:
     return _PUNCT.sub("", (text or "").lower())
 
@@ -61,7 +73,7 @@ def answer_pass(case: dict[str, Any], answer: str) -> bool:
             normalize(k) in a
             for k in case.get("refuse_markers", ["没有找到", "未收录", "无法回答", "材料中没有"])
         )
-    if not all(normalize(k) in a for k in case.get("must_contain", [])):
+    if not all(_contains(a, k) for k in case.get("must_contain", [])):
         return False
     return not any(normalize(k) in a for k in case.get("forbidden", []))
 

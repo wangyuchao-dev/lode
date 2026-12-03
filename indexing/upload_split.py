@@ -86,10 +86,38 @@ class PdfIngestor:
         source = (documents[0].metadata or {}).get("source", "Unknown") if documents else "Unknown"
 
         def page_at(index: int):
+            if index is None or index < 0:
+                return None
             for start, end, page in offsets:
                 if start <= index < end:
                     return page
             return None
+
+        def locate(needle: str) -> int:
+            """在全文里定位子块，返回原文下标。
+
+            为什么不直接 full.find：父子切分会重排空白（段落之间补换行、
+            行内换行去掉），子块里的字符串未必是全文的**精确子串**。
+            实测 39 个块里有 30 个 find 失败 → 页码全变成 None，
+            后果是引用没有页号、评测的 recall 也永远匹配不上「文档名#页码」。
+            所以先精确找，找不到再把两边空白去掉找，并把结果映射回原文下标。
+            """
+            if not needle:
+                return -1
+            i = full.find(needle)
+            if i >= 0:
+                return i
+            norm_chars, idx_map = [], []
+            for j, ch in enumerate(full):
+                if not ch.isspace():
+                    norm_chars.append(ch)
+                    idx_map.append(j)
+            norm_full = "".join(norm_chars)
+            norm_needle = "".join(c for c in needle if not c.isspace())
+            if not norm_needle:
+                return -1
+            k = norm_full.find(norm_needle[:40])
+            return idx_map[k] if k >= 0 else -1
 
         idx = ParentChildIndex()
         doc = idx.add("doc", full)
@@ -100,7 +128,7 @@ class PdfIngestor:
             parent = parents.get(child.parent_id)
             if not parent:
                 continue
-            hit = full.find(child.text[:40])
+            hit = locate(child.text[:40])
             out.append(
                 Document(
                     page_content=child.text,
