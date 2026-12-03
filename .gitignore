@@ -43,3 +43,4 @@ htmlcov/
 .vscode/
 *.swp
 .DS_Store
+eval/results/**/*.json

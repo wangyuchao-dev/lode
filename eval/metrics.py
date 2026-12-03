@@ -32,8 +32,64 @@ def _contains(answer: str, key) -> bool:
     return normalize(str(key)) in answer
 
 
+_CN_DIGITS = {
+    "零": 0,
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
+_CN_UNITS = {"十": 10, "百": 100, "千": 1000}
+_CN_RUN = re.compile("[零一二三四五六七八九十百千万两]+")
+
+
+def _cn_run_to_int(run: str) -> int | None:
+    """把「九十」「六百」「二十四」这类数字转成阿拉伯数字；不是数字就返回 None。
+
+    只转**带单位**的连续串（含十/百/千/万）。单字「一」「二」在中文里
+    多半是词的一部分（一般、同一、二者），硬转会污染文本；
+    而带单位的串几乎一定是数量词，转换是安全的。
+    """
+    if len(run) < 2 or not any(u in run for u in ("十", "百", "千", "万")):
+        return None
+    total = section = number = 0
+    for ch in run:
+        if ch in _CN_DIGITS:
+            number = _CN_DIGITS[ch]
+        elif ch in _CN_UNITS:
+            section += (number or 1) * _CN_UNITS[ch]
+            number = 0
+        elif ch == "万":
+            section = (section + number) * 10000
+            total += section
+            section = number = 0
+        else:
+            return None
+    return total + section + number
+
+
+def _nums(text: str) -> str:
+    """中文数字 → 阿拉伯数字。答案写「90 秒」、断言写「九十」时不再假失败。"""
+
+    def repl(m):
+        # 「百分之七十」里的「百」不是数量词，跳过它只转「七十」
+        if text[m.end() : m.end() + 2] == "分之":
+            return m.group(0)
+        v = _cn_run_to_int(m.group(0))
+        return str(v) if v is not None else m.group(0)
+
+    return _CN_RUN.sub(repl, text)
+
+
 def normalize(text: str) -> str:
-    return _PUNCT.sub("", (text or "").lower())
+    # 先去标点再转数字：「百分之七十」里的「七十」要能被识别成独立数字串
+    return _nums(_PUNCT.sub("", (text or "").lower()))
 
 
 def tokens(text: str) -> set:
