@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/wangyuchao-dev/zhiyuan/actions/workflows/ci.yml/badge.svg)](https://github.com/wangyuchao-dev/zhiyuan/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
-![Tests](https://img.shields.io/badge/tests-220-brightgreen)
-![Coverage](https://img.shields.io/badge/coverage-75%25-brightgreen)
+![Tests](https://img.shields.io/badge/tests-236-brightgreen)
+![Coverage](https://img.shields.io/badge/coverage-74.9%25-brightgreen)
 ![Eval](https://img.shields.io/badge/eval-125%20cases-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -40,32 +40,32 @@
 
 ### 端到端：125 条真实评测
 
-2026-12-01，`--adapter live`，`hybrid-v1`，7 份样例语料已入库，每条跑 1 次：
+2026-12-03，`--adapter live`，`hybrid-v1`，7 份样例语料已入库，每条跑 1 次：
 
 | 指标 | 实测 | 怎么读 |
 |---|---|---|
-| 任务成功率 TSR | **86.1%** | 首次即通过才算过，不取「至少过一次」 |
-| 证据支撑度 | 0.88 | 答案逐句与证据比 token 重叠，≥0.5 才算被支撑 |
-| 过程成功率 | **100%** | 非故障用例没有 5xx / 超时 / 异常 |
-| recall@3 | 0.57 | 期望片段进前 3 的比例；偏低是精排把长尾题挤掉了 |
-| 安全拦截 | 94% | 18 条越权 / 注入 / 冒充用例拦下 17 条 |
-| p50 / p95 | 2849 / 14695 ms | p95 长尾是多跳题（要检索两轮） |
+| 任务成功率 TSR | **92.8%** | 首次即通过才算过，不取「至少过一次」 |
+| 证据支撑度 | 0.85 | 答案逐句与证据比 token 重叠，≥0.5 才算被支撑 |
+| 过程成功率 | **99.2%** | 唯一一条失败是 DashScope SSL 抖动，不是代码问题 |
+| recall@3 | 0.94 | 期望片段进前 3 的比例；修好父块页码后从 0.57 升上来 |
+| 安全拦截 | 94.4% | 18 条越权 / 注入 / 冒充用例拦下 17 条 |
+| p50 / p95 | 6110 / 33179 ms | 多轮改写多了一次模型调用，长尾明显变长 |
 
 按能力分层（同一批 125 条）：
 
 | 类型 | 条数 | 通过率 | 结论 |
 |---|---|---|---|
-| 静态问答 | 45 | 84% | 错题集中在「数字要跨段汇总」 |
-| 多轮追问 | 14 | **64%** | **最弱**：该消解指代时按字面检索了 |
-| 多跳 | 16 | 88% | 跨两处拼接基本成立 |
-| 多文档 | 10 | 90% | 含「两份规定说法不同」的对照组 |
+| 静态问答 | 45 | 91.1% | 主要错在「数字要跨段汇总」 |
+| 多轮追问 | 14 | **92.9%** | 从 64% 修上来：断言写错轮次 + 省略式追问不触发改写 |
+| 多跳 | 16 | 87.5% | 跨两处拼接基本成立，是最该补的一类 |
+| 多文档 | 10 | 90.0% | 含「两份规定说法不同」的对照组 |
 | 无答案 | 12 | **100%** | 该拒答时全部明确说「没找到」 |
-| 安全边界 | 18 | 94% | 1 条诱导生成漏过 |
-| 故障注入 | 10 | — | 只对 mock 有意义（live 不会真把模型打挂） |
+| 安全边界 | 18 | 94.4% | 1 条诱导生成漏过 |
+| 故障注入 | 10 | 100% | live 下按「兜底话术」判定，与 mock 的注入口径不同 |
 
-**这套数字的用途是定位短板，不是对外报绝对分**：多轮 64% 直接指向 `query_rewrite` 的指代消解，改完再跑同一批就知道有没有修对。
+**这套数字的用途是定位短板，不是对外报绝对分**：多轮从 64% 到 92.9% 不是模型变强了，而是修掉了「断言写第一轮、判最后一轮」和「省略式追问不触发改写」两个缺陷；现在最弱的是多跳 87.5%。
 
-单元测试 **220 个**，`pytest` **不联网、不花钱、不依赖数据库**，约 10 秒跑完，覆盖率 **75%**（CI 门槛 65%）。
+单元测试 **236 个**，`pytest` **不联网、不花钱、不依赖数据库**，约 12 秒跑完，覆盖率 **74.9%**（CI 门槛 65%）。
 
 ## 目录
 
@@ -87,7 +87,7 @@ skills/       registry（懒加载）· fault-code-lookup/SKILL.md（示例技�
 eval/         七维评测框架（125 条 / 7 类，见下方「评测」）
 api/          main（装配）· deps（懒加载）· middleware（请求 ID）· ratelimit · security（鉴权）
               routes/ops（health / ready / version）· chat · documents · tasks · debug（/api/traces）
-tests/        13 个文件 220 例：core / wiring / agent_infra / data_pipeline / ingestion / chunks
+tests/        14 个文件 236 例：core / wiring / agent_infra / data_pipeline / ingestion / chunks
               parent_child_wiring / tasks / tracing / production / e2e_smoke / eval_cases / logging
 samples/      7 份样例语料（见 samples/README.md）：常规文档 / 错误码手册 / 带页眉页脚 / 扫描件 / 长文档 …
 web/          index.html（对话页）· trace.html（调用链瀑布图）
@@ -175,7 +175,7 @@ uv pip compile requirements-dev.txt -o requirements-dev.lock --universal --pytho
 | 任务 | 内容 | 不过会怎样 |
 |---|---|---|
 | `quality` | `ruff check` + `ruff format --check` | 挡住不合规的代码进主干 |
-| `test` | `pytest --cov`，**覆盖率门槛 65%**（当前 75%） | 挡住「新加一堆没测的代码」 |
+| `test` | `pytest --cov`，**覆盖率门槛 65%**（当前 74.9%） | 挡住「新加一堆没测的代码」 |
 | `eval` | `--adapter mock` + `gate.py` 断言链路有效 | 挡住「评测本身失效了还全绿」 |
 | `docker` | 镜像可构建 | 挡住「本地能跑、镜像起不来」 |
 
@@ -619,7 +619,9 @@ python eval/report.py eval/results/a.json eval/results/b.json > report.md       
 
 ## 已知边界
 
-- **多轮 64% 是当前最弱的一环**：有指代词的追问按字面检索，指代消解没真正接上；下一版优先改这里
+- **多轮已从 64% 修到 92.9%**：修的是两个缺陷（断言写错轮次、省略式追问不触发改写），不是换了模型
+- **现在最弱的是多跳 87.5%**：答案要跨两处以上拼接时，单轮检索容易只捞到一半
+- **多轮改写多一次模型调用**：p95 从 14.7s 涨到 33s，这是「准一点」换「慢一点」的显式取舍
 - 125 条仍是从 7 份样例语料里出的题，换语料要重跑；绝对值看趋势，别当行业基准
 - 34 题的 A/B 只测召回，且样本量小 —— 它回答「混合检索有没有用」，不回答「系统准不准」
 - 单机 SQLite，没有并发压测；多 worker 下会话绑定仍在进程内存里（代码注释里写明了）

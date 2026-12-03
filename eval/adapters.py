@@ -134,7 +134,11 @@ class MockAdapter:
             # mock 判「这题答对了」，答案里就必须真的带上判分要的关键词。
             # 少了这一步，多轮题的 must_contain（第二轮的答案）永远不出现，
             # 整类用例被判失败 —— 那不是系统差，是 mock 自己没模拟对。
-            missing = [k for k in (case.get("must_contain") or []) if k not in answer]
+            # 断言支持同义写法（["五次","5次"] 任一命中），mock 补词时取第一个即可
+            keys = []
+            for k in case.get("must_contain") or []:
+                keys.append(k[0] if isinstance(k, (list, tuple)) else k)
+            missing = [k for k in keys if k not in answer]
             if missing:
                 answer += "；另外，" + "、".join(missing) + "。"
         else:

@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from langchain_community.chat_models import ChatTongyi
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
@@ -187,7 +188,7 @@ class Agent:
 
         memory = self._get_memory(session_id)
         hist_msgs = memory.build_context(self._config.history_limit)
-        need_rewrite = self._need_rewrite(question)
+        need_rewrite = self._need_rewrite(question, has_history=bool(hist_msgs))
 
         # ---- 第 1 道优化：规则快判意图 ----
         # 三级判定：① 强特征（寒暄/投诉）直接定 ② 文档特征词定 rag ③ 都没命中才调模型
@@ -211,17 +212,28 @@ class Agent:
             # 规则命中：省掉一次模型调用（约 3 秒）
             intent, confidence = quick, 0.9
             # 需要改写才调模型；问题本身完整就直接拿去检索（再省约 2 秒）
-            search_query = (
-                self._rag.rewrite_query(question, hist_msgs) if need_rewrite else question
-            )
+            if need_rewrite:
+                hint, ents = self._rewrite_context(memory)
+                search_query = self._rag.rewrite_query(
+                    question, hist_msgs, entity_hint=hint, entities=ents
+                )
+            else:
+                search_query = question
         else:
             # 规则判不出来才走模型兜底。
             # 意图识别和改写互不依赖，能并行就并行 —— 但问题完整时不去白跑改写。
             hist_text = memory.history.to_plain_text(limit=self._config.history_limit)
             if need_rewrite:
+                hint, ents = self._rewrite_context(memory)
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     f_intent = pool.submit(self._intent.recognize, question, hist_text)
-                    f_query = pool.submit(self._rag.rewrite_query, question, hist_msgs)
+                    f_query = pool.submit(
+                        self._rag.rewrite_query,
+                        question,
+                        hist_msgs,
+                        entity_hint=hint,
+                        entities=ents,
+                    )
                     r = f_intent.result()
                     search_query = f_query.result()
             else:
@@ -553,9 +565,60 @@ class Agent:
         "其",
     )
 
-    def _need_rewrite(self, q: str) -> bool:
-        """含指代词才需要改写；本身完整的问题直接拿去检索"""
-        return any(w in q for w in self.PRONOUNS)
+    def _rewrite_context(self, memory) -> tuple[str, list[str]]:
+        """拼出多轮改写要用的上下文与实体清单。
+
+        为什么不让模型自己从 chat_history 里找：改写这一次调用要同时做三件事——
+        读上下文、判断指代指向谁、生成查询。任何一步偷懒，结果就是"按字面检索"，
+        这也正是多轮题 64% 的直接原因。先把上一轮的问题和实体抽出来写进提示词，
+        等于替模型做完前两步。
+        """
+        msgs = memory.history.get_recent_messages(4)
+        last_user = next((m for m in reversed(msgs) if isinstance(m, HumanMessage)), None)
+        last_ai = next((m for m in reversed(msgs) if isinstance(m, AIMessage)), None)
+        if last_user is None:
+            return "", []
+
+        entities: list[str] = []
+        for msg in (last_user, last_ai):
+            if msg is None:
+                continue
+            for value in self._extract_entities(getattr(msg, "content", "") or "").values():
+                if value not in entities:
+                    entities.append(value)
+        # 事实槽里已经沉淀过的实体也带上（跨多轮的稳定信息）
+        for value in memory.facts.get_all().values():
+            if isinstance(value, str) and value and value not in entities:
+                entities.append(value)
+        entities = entities[:5]
+
+        hint = f"上一轮问题：{last_user.content}"
+        if last_ai is not None and getattr(last_ai, "content", ""):
+            hint += f"；上一轮回答开头：{str(last_ai.content)[:80]}"
+        if entities:
+            hint += f"；涉及实体：{'、'.join(entities)}"
+        return hint, entities
+
+    def _need_rewrite(self, q: str, has_history: bool = False) -> bool:
+        """判断要不要调模型改写。
+
+        原来只认「它 / 这个 / 该」这类指代词，结果多轮里最常见的**省略式追问**
+        （「侧方停车呢？」「跨年度的费用呢？」）根本不触发改写，直接按字面检索——
+        这是多轮 64% 的直接原因。现在补两条规则：
+
+        1. 有上文 + 问题很短（≤20 字）：短问句几乎一定省略了主语，交给改写补全；
+        2. 「…呢」结尾 / 「那…」开头：汉语里最典型的承接句式，不管多长都值得改。
+
+        没有上文（首轮）时不改写：问题再短它也是完整的。
+        """
+        q = (q or "").strip()
+        if any(w in q for w in self.PRONOUNS):
+            return True
+        if not has_history:
+            return False
+        if q.endswith("呢") or q.startswith("那"):
+            return True
+        return len(q) <= 20
 
     # ---------- 实体抽取（喂事实槽，不额外调模型）----------
     # 抽取文档里会反复追问的精确标识：编号、条款号、错误码、文件名

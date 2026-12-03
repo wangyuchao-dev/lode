@@ -170,14 +170,25 @@ class RagPipeline:
             log.warning("技能渲染失败，按无技能处理：%s: %s", type(exc).__name__, exc)
             return ""
 
-    def rewrite_query(self, question: str, chat_history: list[BaseMessage]) -> str:
+    def rewrite_query(
+        self,
+        question: str,
+        chat_history: list[BaseMessage],
+        entity_hint: str = "",
+        entities: list[str] | None = None,
+    ) -> str:
         """
         对外暴露的查询改写入口。
 
         Agent 需要「先判要不要改写、再决定跑不跑」，直接访问 self._rag._rewriter
         属于跨层拿私有成员，这里包一层公开方法收口。
+
+        entity_hint / entities 是多轮消解的拐杖：上一轮聊的是哪个错误码、哪份文档，
+        由 Agent 抽好再传进来，改写器不用自己从 chat_history 里猜。
         """
-        return self._rewriter.rewrite(question, chat_history)
+        return self._rewriter.rewrite(
+            question, chat_history, entity_hint=entity_hint, entities=entities
+        )
 
     def query(
         self,
