@@ -103,7 +103,7 @@ class QaConfig:
     otel_exporter: str = "file"
     otel_trace_file: str = str(_PROJECT_ROOT / "runtime" / "traces.jsonl")
     otel_endpoint: str = "http://127.0.0.1:4318/v1/traces"
-    otel_service_name: str = "zhiyuan"
+    otel_service_name: str = "lode"
     # 是否把「问题原文 / 答案原文」写进 span（OpenInference 的 input.value / output.value）。
     # 默认关：企业知识库的提问本身可能就是敏感信息，而追踪面板的访问控制通常比业务库松。
     # 排查内容相关问题时临时打开（OTEL_RECORD_CONTENT=1），平时只靠长度和枚举定位。

@@ -97,7 +97,7 @@ class ApiKeyMiddleware:
         resp_headers = [
             (b"content-type", b"application/json; charset=utf-8"),
             (b"content-length", str(len(body)).encode("latin-1")),
-            (b"www-authenticate", b'Bearer realm="zhiyuan"'),
+            (b"www-authenticate", b'Bearer realm="lode"'),
         ]
         if rid:
             resp_headers.append((b"x-request-id", rid))

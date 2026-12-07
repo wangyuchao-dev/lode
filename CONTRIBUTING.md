@@ -123,7 +123,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1    # 测试 + 覆盖
 1. `develop` → PR 到 `test`，在测试环境验一轮（含 `pytest`、手工冒烟、`eval/` 抽样）
 2. `test` → PR 到 `main`
 3. 在 `main` 上打 tag 并推送：`git tag v1.2.0 && git push origin v1.2.0`
-4. tag 触发 `Release` 流水线，构建镜像推到 `ghcr.io/wangyuchao-dev/zhiyuan:<版本>`
+4. tag 触发 `Release` 流水线，构建镜像推到 `ghcr.io/wangyuchao-dev/lode:<版本>`
 5. 在 `CHANGELOG.md` 顶部补这一版的变更
 6. **发版后把 `main` 合回 `develop` 和 `test`**：
 

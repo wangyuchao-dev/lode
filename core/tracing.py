@@ -133,10 +133,10 @@ def init_tracing(config) -> bool:
         provider = TracerProvider(
             resource=Resource.create(
                 {
-                    "service.name": getattr(config, "otel_service_name", "zhiyuan"),
+                    "service.name": getattr(config, "otel_service_name", "lode"),
                     # OpenInference 的资源属性：Phoenix / Langfuse 按它给 trace 分组。
                     # 不设的话所有 trace 会落进 default 项目，多环境时就分不清了。
-                    "openinference.project.name": getattr(config, "otel_service_name", "zhiyuan"),
+                    "openinference.project.name": getattr(config, "otel_service_name", "lode"),
                 }
             )
         )
@@ -180,7 +180,7 @@ def init_tracing(config) -> bool:
             provider.add_span_processor(BatchSpanProcessor(ConsoleSpanExporter()))
 
         trace.set_tracer_provider(provider)
-        _tracer = trace.get_tracer("zhiyuan")
+        _tracer = trace.get_tracer("lode")
         _enabled = True
         log.info("链路追踪已启用 exporter=%s", kind)
         return True

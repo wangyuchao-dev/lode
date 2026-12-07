@@ -1,4 +1,4 @@
-﻿# 启动知渊（Windows PowerShell）
+﻿# 启动矿脉（Windows PowerShell）
 #   双击 start.bat 即可，或右键「使用 PowerShell 运行」本文件
 # 做的事：读 .env → 设置环境变量 → 启动 uvicorn（127.0.0.1:8000）
 
@@ -44,7 +44,7 @@ if (Test-Path $traceFile) {
 }
 
 Write-Host ""
-Write-Host "  知渊 已启动，两个页面：" -ForegroundColor Cyan
+Write-Host "  矿脉 已启动，两个页面：" -ForegroundColor Cyan
 Write-Host "    对话页    http://127.0.0.1:8000/" -ForegroundColor White
 Write-Host "    调用链    http://127.0.0.1:8000/trace.html" -ForegroundColor White
 Write-Host ""

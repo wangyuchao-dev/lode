@@ -87,7 +87,7 @@ jobs:
           context: .
           push: false
           load: true
-          tags: zhiyuan:ci
+          tags: lode:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

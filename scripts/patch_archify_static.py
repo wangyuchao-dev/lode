@@ -9,7 +9,7 @@
 幂等：脚本可以反复执行，已打过补丁的会跳过。
 
 用法：
-    python scripts/patch_archify_static.py docs/archify/zhiyuan-architecture.html
+    python scripts/patch_archify_static.py docs/archify/lode-architecture.html
 """
 
 from __future__ import annotations
@@ -39,5 +39,5 @@ def patch(path: str) -> int:
 
 
 if __name__ == "__main__":
-    targets = sys.argv[1:] or ["docs/archify/zhiyuan-architecture.html"]
+    targets = sys.argv[1:] or ["docs/archify/lode-architecture.html"]
     sys.exit(max(patch(t) for t in targets))

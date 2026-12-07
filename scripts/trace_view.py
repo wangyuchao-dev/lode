@@ -109,7 +109,7 @@ def render(traces: list[dict]) -> str:
     data = json.dumps(traces, ensure_ascii=False)
     return f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<title>知渊 · 调用链</title>
+<title>矿脉 · 调用链</title>
 <style>
   :root {{ --ink:#1a2438; --muted:#5a6472; --line:#e3e9f2; --bg:#f7f9fc; }}
   * {{ box-sizing:border-box; }}
@@ -143,7 +143,7 @@ def render(traces: list[dict]) -> str:
   .row.open + .meta {{ display:block; }}
   .row {{ cursor:pointer; }}
 </style></head><body>
-<h1>知渊 · 一次上传 / 一次问答的完整调用链</h1>
+<h1>矿脉 · 一次上传 / 一次问答的完整调用链</h1>
 <div class="sub">数据来自 OpenTelemetry span（console exporter）· 点击任意行看属性 · 条形长度 = 耗时占整条 trace 的比例</div>
 <div id="app"></div>
 <script>

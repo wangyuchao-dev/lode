@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: 部署与配置问题
-    url: https://github.com/wangyuchao-dev/zhiyuan/blob/main/CONTRIBUTING.md
+    url: https://github.com/wangyuchao-dev/lode/blob/main/CONTRIBUTING.md
     about: 先看贡献指南里的本地启动与分支说明
   - name: 安全问题
-    url: https://github.com/wangyuchao-dev/zhiyuan/security/advisories/new
+    url: https://github.com/wangyuchao-dev/lode/security/advisories/new
     about: 不要开公开 issue，走私密报告

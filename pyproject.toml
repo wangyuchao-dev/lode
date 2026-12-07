@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "zhiyuan"
+name = "lode-rag"
 version = "1.12.0"
-description = "知渊 · 企业知识库问答 Agent（意图路由 + 三层记忆 + 混合检索 + 精排 + 七维评测）"
+description = "矿脉 · 企业知识库问答 Agent（意图路由 + 三层记忆 + 混合检索 + 精排 + 七维评测）"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "MIT" }
@@ -36,8 +36,8 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/wangyuchao-dev/zhiyuan"
-Issues = "https://github.com/wangyuchao-dev/zhiyuan/issues"
+Homepage = "https://github.com/wangyuchao-dev/lode"
+Issues = "https://github.com/wangyuchao-dev/lode/issues"
 
 # ---------------- 代码质量 ----------------
 [tool.ruff]

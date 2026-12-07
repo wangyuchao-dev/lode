@@ -2,9 +2,9 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "知渊 · 企业知识库问答系统 — 主链路",
+    "title": "矿脉 · 企业知识库问答系统 — 主链路",
     "subtitle": "上传 PDF → 清洗 → 切分 → 向量化入 Chroma；提问走双路召回 → RRF → 精排阈值 → 预算装配 → 生成 → 硬校验",
-    "output": "zhiyuan-architecture.html",
+    "output": "lode-architecture.html",
     "visual_preset": "signal-flow",
     "quality_profile": "showcase",
     "locale": "zh-CN"
