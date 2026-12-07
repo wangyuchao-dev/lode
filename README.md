@@ -1,6 +1,6 @@
-# 知渊 · 企业知识库问答
+# 矿脉 · 企业知识库问答
 
-[![CI](https://github.com/wangyuchao-dev/zhiyuan/actions/workflows/ci.yml/badge.svg)](https://github.com/wangyuchao-dev/zhiyuan/actions/workflows/ci.yml)
+[![CI](https://github.com/wangyuchao-dev/lode/actions/workflows/ci.yml/badge.svg)](https://github.com/wangyuchao-dev/lode/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![Tests](https://img.shields.io/badge/tests-236-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-74.9%25-brightgreen)
@@ -13,10 +13,10 @@
 每一步的收益都要能说清是「哪一步带来的」：前三步（双路召回、RRF、精排）用 34 题检索 A/B 对照量化，
 整条链路用 125 条能力分层评测真跑一遍。两套口径分开记，不混着引用——原因见 [效果](#效果)。
 
-[![知渊架构图：上传建库 + 双路召回 → RRF → 精排 → 阈值 → 预算装配 → 生成 → 硬校验](docs/archify/zhiyuan-architecture.png)](https://wangyuchao-dev.github.io/zhiyuan/archify/zhiyuan-architecture.html)
+[![矿脉架构图：上传建库 + 双路召回 → RRF → 精排 → 阈值 → 预算装配 → 生成 → 硬校验](docs/archify/lode-architecture.png)](https://wangyuchao-dev.github.io/lode/archify/lode-architecture.html)
 
 > **点图进在线交互版** —— 鼠标拖拽画布、点任意节点看上下游链路、按 `/` 搜节点、按 `F` 进演示模式、右上角可导出 SVG / PNG。
-> 图不是手绘的，是从 [docs/archify/zhiyuan-architecture.json](docs/archify/zhiyuan-architecture.json) 这份结构化描述渲染出来的（archify，单文件离线 HTML，无外部依赖）。
+> 图不是手绘的，是从 [docs/archify/lode-architecture.json](docs/archify/lode-architecture.json) 这份结构化描述渲染出来的（archify，单文件离线 HTML，无外部依赖）。
 
 ## 效果
 
@@ -275,7 +275,7 @@ zy_uptime_seconds                               进程运行时长
 
 ```yaml
 scrape_configs:
-  - job_name: zhiyuan
+  - job_name: lode
     metrics_path: /metrics
     static_configs:
       - targets: ["10.0.0.12:8000"]

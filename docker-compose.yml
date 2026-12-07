@@ -6,8 +6,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: zhiyuan:local
-    container_name: zhiyuan-app
+    image: lode:local
+    container_name: lode-app
     env_file:
       - .env
     environment:

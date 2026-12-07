@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>知渊 · 企业知识智能中枢</title>
+<title>矿脉 · 企业知识智能中枢</title>
 <script src="https://cdn.bootcdn.net/ajax/libs/vue/3.4.21/vue.global.prod.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -186,7 +186,7 @@
   <header class="brand">
     <div class="logo">知</div>
     <div>
-      <h1>知渊 · 企业知识智能中枢 <span class="ver">v1.0</span></h1>
+      <h1>矿脉 · 企业知识智能中枢 <span class="ver">v1.0</span></h1>
       <div class="tagline">Enterprise Knowledge Intelligence Platform</div>
     </div>
     <div class="spacer"></div>
@@ -239,7 +239,7 @@
     <main class="main">
       <div class="chat" ref="chatBox">
         <div v-if="!messages.length" class="welcome">
-          <div class="big">欢迎使用知渊</div>
+          <div class="big">欢迎使用矿脉</div>
           <div class="sub">
             上传企业文档后，可直接用自然语言提问<br>
             系统会自动定位相关条款，并标注引用来源
@@ -286,7 +286,7 @@
         <button class="btn primary" :disabled="!input.trim() || thinking" @click="send">发送</button>
       </div>
 
-      <div class="foot">知渊 v1.0 · 企业内部知识库系统 · 答案由 AI 依据文档生成，请以原文为准</div>
+      <div class="foot">矿脉 v1.0 · 企业内部知识库系统 · 答案由 AI 依据文档生成，请以原文为准</div>
     </main>
   </div>
 </div>

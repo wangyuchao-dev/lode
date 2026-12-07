@@ -11,12 +11,15 @@
 """
 
 import os
+import pathlib
 
 import pymupdf
 
 FONT = r"C:\Windows\Fonts\msyh.ttc"
 FONT_BOLD = r"C:\Windows\Fonts\msyhbd.ttc"
-OUT = r"C:\Users\ROG\Desktop\项目\知渊\AI_project源码\samples\07-星辰科技管理制度汇编.pdf"
+OUT = str(
+    pathlib.Path(__file__).resolve().parent.parent / "samples" / "07-星辰科技管理制度汇编.pdf"
+)
 
 TITLE = "星辰科技股份有限公司管理制度汇编"
 SUBTITLE = "文件编号 QMS-2026-088　版本 V2.1　密级：内部公开"

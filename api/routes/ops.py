@@ -47,7 +47,7 @@ def ready():
 
 @router.get("/version", summary="版本")
 def version():
-    return {"name": "zhiyuan", "version": __version__}
+    return {"name": "lode", "version": __version__}
 
 
 @router.get("/stats/llm", summary="LLM 调用统计")

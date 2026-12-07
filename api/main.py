@@ -101,7 +101,7 @@ def create_app(config: QaConfig | None = None) -> FastAPI:
         )
 
     application = FastAPI(
-        title="知渊 · 企业知识智能中枢",
+        title="矿脉 · 企业知识智能中枢",
         description="RAG 知识库问答 Agent：意图识别 + 三层记忆（历史/事实/摘要）+ "
         "混合检索（稠密向量 + BM25 + RRF）+ 精排 + 阈值过滤，支持多文档与流式输出",
         version=__version__,

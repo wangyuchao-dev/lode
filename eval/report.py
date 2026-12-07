@@ -43,7 +43,7 @@ def main() -> None:
     base, *others = runs
 
     out: list[str] = []
-    out.append("# 知渊 · Agent 评测报告\n")
+    out.append("# 矿脉 · Agent 评测报告\n")
     # 数据来源声明：没有这句，报告就会被当成真实效果引用
     if all(r["adapter"] == "mock" for r in runs):
         out.append(

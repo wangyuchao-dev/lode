@@ -11,11 +11,12 @@
 """
 
 import os
+import pathlib
 
 import pymupdf
 
 FONT = r"C:\Windows\Fonts\msyh.ttc"
-OUT = r"C:\Users\ROG\Desktop\项目\知渊\AI_project源码\samples"
+OUT = str(pathlib.Path(__file__).resolve().parent.parent / "samples")
 
 SECTIONS = [
     (
