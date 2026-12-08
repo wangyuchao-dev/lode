@@ -5,7 +5,6 @@
 ![Tests](https://img.shields.io/badge/tests-236-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-74.9%25-brightgreen)
 ![Eval](https://img.shields.io/badge/eval-125%20cases-blue)
-[![ghcr.io](https://img.shields.io/badge/ghcr.io-lode-2496ED)](https://github.com/wangyuchao-dev/lode/pkgs/container/lode)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 把几十页制度 PDF 变成「问一句话、答案带出处」的问答系统。
@@ -117,10 +116,11 @@ copy .env.example .env      # 然后填入 DASHSCOPE_API_KEY
 #   调用链   http://127.0.0.1:8000/trace.html   ← start.ps1 默认开追踪
 ```
 
-也可以容器起（自带健康检查与数据卷）：
+也可以直接用镜像（自带健康检查与数据卷）：
 
 ```bash
-docker compose up -d --build
+# 拉现成镜像，或 docker compose up -d --build 本地构建
+docker pull ghcr.io/wangyuchao-dev/lode:1.12.1
 ```
 
 传一份 PDF 到 `uploads/`（或走 `POST /api/documents` 上传），系统会切分、向量化、写入 `indexing/chroma_db/`。
