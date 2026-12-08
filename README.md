@@ -5,7 +5,7 @@
 ![Tests](https://img.shields.io/badge/tests-236-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-74.9%25-brightgreen)
 ![Eval](https://img.shields.io/badge/eval-125%20cases-blue)
-![Docker](https://img.shields.io/badge/ghcr.io-lode-2496ED?logo=docker&logoColor=white)
+[![ghcr.io](https://img.shields.io/badge/ghcr.io-lode-2496ED)](https://github.com/wangyuchao-dev/lode/pkgs/container/lode)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 把几十页制度 PDF 变成「问一句话、答案带出处」的问答系统。
