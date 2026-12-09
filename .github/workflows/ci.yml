@@ -112,8 +112,9 @@ jobs:
       # 用 mock 适配器：不联网、不花钱、结果由 hash 派生所以可复现。
       # 它验的不是「效果好不好」，而是「评测链路还能不能分辨好坏」——
       # 判定函数写错、数据集被删、适配器退化成永远答对，这里都会红。
-      - name: 跑评测（mock）
-        run: python eval/runner.py --suite all --adapter mock --out eval-out
+      # 只跑 dev：holdout 33 条留作终评，每次提交都跑等于每天看答案。
+      - name: 跑评测（mock，dev 92 条）
+        run: python eval/runner.py --suite all --split dev --adapter mock --out eval-out
 
       - name: 门禁（断言链路有效）
         run: python eval/gate.py "$(ls -t eval-out/*.json | head -1)"

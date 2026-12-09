@@ -106,17 +106,21 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1    # 测试 + 覆盖
 |---|---|---|
 | 测试数 / 覆盖率 | `pytest --cov`（与 CI 同一条命令） | 每次加删测试 |
 | 34 题命中率 | `python querying/eval_retrieval.py` | 改检索参数后 |
-| 125 条各维指标 | `python eval/runner.py --runs 1 --adapter live` 后跑 `report.py` | 改检索 / 生成 / 提示词后 |
-| 门禁基线值 | `python eval/gate.py <最新结果>` 的实际输出 | 门禁规则调整时 |
+| 125 条各维指标 | `python eval/runner.py --runs 1 --adapter live --split all` 后跑 `report.py` | 改检索 / 生成 / 提示词后 |
+| 指标区间 / 能否下结论 | 同上，`report.py` 第五节点由 `eval/stats.py` 生成 | 改变统计口径时（`tests/test_eval_stats.py` 要先过） |
+| dev / holdout 条数 | `python -m pytest tests/test_eval_splits.py -q` | 加删题目时（名单不跟着自动变） |
+| 门禁基线值 | `python eval/gate.py <最新结果>` 的实际输出 | 门禁规则或切分调整时 |
 
 为什么较真：文档里一个过期的 `126 个测试`，会让读的人以为「他连自己的项目都没跑过」。
 **数字过期和数字造假，在第一眼观感上没有区别。**
 
-另外两条约定：
+另外三条约定：
 
 - mock 跑出来的数字**一律标注不可引用**，只用来证明链路有效；
 - 两套评测口径（34 题检索 A/B、125 条能力分层）不能混着写，前者只证明「某一步改动有效」，
-  后者才是端到端效果 —— 混用是这类项目最常见的数字误用。
+  后者才是端到端效果 —— 混用是这类项目最常见的数字误用；
+- 报 TSR 必须带**分子分母**（`106/115`）而不是只给百分比。含不含故障注入会差 0.6 个点，
+  只写 92.8% 的话，口径变了没人看得出来。
 
 ## 发布流程
 
