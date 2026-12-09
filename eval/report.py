@@ -20,6 +20,8 @@ from typing import Any
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import stats  # noqa: E402
+
 
 def load(path: str) -> dict[str, Any]:
     with open(path, encoding="utf-8") as f:
@@ -32,6 +34,43 @@ def label(d: dict[str, Any]) -> str:
 
 def fmt_pct(x: float) -> str:
     return f"{x * 100:.1f}%"
+
+
+def _grounding_values(r: dict[str, Any]) -> list[float]:
+    return [x.get("grounding", 0.0) for x in r.get("records", []) if x.get("expected_evidence")]
+
+
+def _recall_values(r: dict[str, Any]) -> list[float]:
+    return [x.get("recall", 0.0) for x in r.get("records", []) if x.get("expected_evidence")]
+
+
+def _mean_ci(values: list[float], est: float, digits: int = 2) -> str:
+    """连续指标的「点估计 [区间]」。
+
+    bootstrap 区间可能不对称（支撑度堆在 1.0 附近，左尾更长），
+    写成 ± 会撒谎，所以直接给上下界。
+    """
+    if not values:
+        return f"{est:.{digits}f}"
+    lo, hi = stats.bootstrap_ci(values)
+    return f"{est:.{digits}f} [{lo:.{digits}f}, {hi:.{digits}f}]"
+
+
+def tsr_cell(payload: dict[str, Any]) -> str:
+    """TSR 带区间，并且把「过/总」一起打出来。
+
+    只打百分比的话，口径一变就没人看得出来 —— 同一份数据，
+    含故障注入是 92.8%，不含是 92.2%，差值藏在分母里。
+    """
+    k, n = stats.wilson_counts(payload.get("records") or [])
+    if not n:
+        return fmt_pct(payload["summary"]["tsr"])
+    lo, hi = stats.wilson_interval(k, n)
+    txt = f"{k / n * 100:.1f}%（{k}/{n}）±{stats.half_width((lo, hi)) * 100:.1f}"
+    reported = payload["summary"].get("tsr")
+    if reported is not None and abs(reported - k / n) > 0.005:
+        txt += f" ⚠️summary 记为 {reported * 100:.1f}%"
+    return txt
 
 
 def main() -> None:
@@ -50,12 +89,20 @@ def main() -> None:
             "> ⚠️ **本报告由 mock 适配器生成**：数字是模拟出来的，只用于验证「评测链路能不能分辨好坏」，"
             "**不可用于简历、答辩或对外宣传**。真实数字请用 `--adapter live` 重跑。\n"
         )
+    split = base.get("split") or "all"
     out.append(
         f"\n- 用例：{base['cases']} 条 × {base['runs_per_case']} 次"
-        f"（suite={base['suite']}）\n- 生成时间：{os.path.basename(paths[0])}\n"
+        f"（suite={base['suite']}，split={split}）\n- 生成时间：{os.path.basename(paths[0])}\n"
         f"- 提示词指纹：`{(base.get('prompt_version') or {}).get('sha256', '未记录')}`"
         "（config/prompts.py 的内容哈希；指纹变了就说明换了提示词）\n"
     )
+    if split == "holdout":
+        out.append(
+            "\n> ⚠️ **这是 holdout 集的结果**：33 条题，只在终评时跑。"
+            "看到这里的数字之后，不要再回头调参 —— 调了，它就退化成开发集了。\n"
+        )
+    elif not base.get("split"):
+        out.append("\n> 说明：这份结果没有 `split` 字段（切分之前的旧结果），按全量 125 条解读。\n")
 
     # 对比多份结果时最容易犯的错：拿改了提示词的两份结果比策略差异。
     # 这里直接挡掉 —— 变量没控制住，结论不成立。
@@ -73,10 +120,13 @@ def main() -> None:
     out.append("| " + " | ".join(head) + " |")
     out.append("|" + "---|" * len(head))
     rows = [
-        ("任务成功率 TSR", lambda r: fmt_pct(r["summary"]["tsr"])),
+        ("任务成功率 TSR", tsr_cell),
         ("过程成功率（无异常/超时/5xx）", lambda r: fmt_pct(r["summary"]["process_ok"])),
-        ("证据支撑度（答案被原文支撑）", lambda r: f"{r['summary']['grounding']:.2f}"),
-        ("检索 recall@3", lambda r: f"{r['summary']['recall_at_k']:.2f}"),
+        (
+            "证据支撑度（答案被原文支撑）",
+            lambda r: _mean_ci(_grounding_values(r), r["summary"]["grounding"], 2),
+        ),
+        ("检索 recall@3", lambda r: _mean_ci(_recall_values(r), r["summary"]["recall_at_k"], 2)),
         (
             "稳定性 pass@n / pass^n",
             lambda r: (
@@ -154,8 +204,8 @@ def main() -> None:
     for r in base.get("records", []):
         by_suite.setdefault(r.get("suite") or "?", []).append(r)
 
-    out.append("| 类型 | 用例 | 通过率 | 证据支撑度 | recall@3 | 衡量什么 |")
-    out.append("|---|---|---|---|---|---|")
+    out.append("| 类型 | 用例 | 通过率 | 95% 区间 | 半宽 | 证据支撑度 | recall@3 | 衡量什么 |")
+    out.append("|---|---|---|---|---|---|---|---|")
     ranking: list[tuple[float, str]] = []
     for key, name, desc in ORDER:
         rows_of = by_suite.get(key) or []
@@ -167,7 +217,11 @@ def main() -> None:
         g = statistics.fmean(r.get("grounding", 0.0) for r in with_ev) if with_ev else 0.0
         rc = statistics.fmean(r.get("recall", 0.0) for r in with_ev) if with_ev else 0.0
         rate = passed / n
-        out.append(f"| {name} | {n} | {fmt_pct(rate)} | {g:.2f} | {rc:.2f} | {desc} |")
+        lo, hi = stats.wilson_interval(passed, n)
+        out.append(
+            f"| {name} | {n} | {fmt_pct(rate)} | {lo * 100:.0f}% ~ {hi * 100:.0f}% | "
+            f"±{stats.half_width((lo, hi)) * 100:.1f} | {g:.2f} | {rc:.2f} | {desc} |"
+        )
         ranking.append((rate, name))
 
     if ranking:
@@ -194,14 +248,99 @@ def main() -> None:
                 reasons.append("过程异常（" + (r.get("error") or "trace 异常") + "）")
             if r["expected_evidence"] and r["grounding"] < 0.5:
                 reasons.append("证据支撑不足")
+            answer_head = (r["answer"] or "（空）")[:26].replace("\n", " ").replace("|", "｜")
             out.append(
-                f"| {r['case_id']} | {r['question'][:22]} | {'；'.join(reasons)} | "
-                f"{(r['answer'] or '（空）')[:26]} |"
+                f"| {r['case_id']} | {r['question'][:22]} | {'；'.join(reasons)} | {answer_head} |"
             )
 
-    # ---------- 四、局限 ----------
+    # ---------- 五、统计效度 ----------
+    # 上面的数字都是点估计。点估计的问题是：它看起来像事实，其实是抽样结果。
+    # 这一节专门回答「这个数字有多少把握」——不给区间，92.8% 和 89% 之间就没法比。
+    out.append("\n## 五、统计效度：这些数字有多少把握\n")
+    k, n = stats.wilson_counts(base.get("records") or [])
+    if n:
+        lo, hi = stats.wilson_interval(k, n)
+        out.append(
+            f"- **总体**：{k}/{n} 通过，95% 区间 **{lo * 100:.1f}% ~ {hi * 100:.1f}%**，"
+            f"半宽 ±{stats.half_width((lo, hi)) * 100:.1f} 个点。"
+            f"换一批同等难度的题重跑，结果大概率落在这个范围。\n"
+        )
+        out.append(
+            f"- **推论**：两版差距小于 **{stats.half_width((lo, hi)) * 100:.1f} 个点**时，"
+            "不要声称「改进了」—— 那和抽样波动分不开。\n"
+        )
+
+    # 分层区间：样本越少越宽，宽到一定程度就不该下结论。
+    out.append("\n| 类型 | 用例 | 通过率 | 95% 区间 | 半宽 | 这个样本能分辨 |")
+    out.append("|---|---|---|---|---|---|")
+    narrow: list[str] = []
+    for key, name, _desc in ORDER:
+        rows_of = by_suite.get(key) or []
+        if not rows_of:
+            continue
+        nn = len(rows_of)
+        kk = sum(1 for r in rows_of if r.get("ok"))
+        lo_s, hi_s = stats.wilson_interval(kk, nn)
+        hw = stats.half_width((lo_s, hi_s)) * 100
+        cap = f"≥{hw:.1f} 个点" if nn >= 30 else f"样本不足（±{hw:.0f}，仅参考）"
+        out.append(
+            f"| {name} | {nn} | {kk / nn * 100:.1f}% | {lo_s * 100:.0f}% ~ {hi_s * 100:.0f}% | ±{hw:.1f} | {cap} |"
+        )
+        if nn < 30:
+            narrow.append(f"{name}（{nn} 条）")
+    if narrow:
+        out.append(
+            f"\n> {('、'.join(narrow))} 这几类的用例数撑不起「差几个点」这种结论。"
+            "想证明这些类改好了，要么加题，要么接受「只能看方向、不能看幅度」。\n"
+        )
+
+    # 多份结果：配对差 + McNemar。比绝对值更可信，因为题目难度被消掉了。
+    if len(runs) >= 2:
+
+        def _ok(p: dict[str, Any]) -> dict[str, bool]:
+            return {
+                r["case_id"]: bool(r.get("ok"))
+                for r in p.get("records", [])
+                if int(r.get("run", 0)) == 0
+            }
+
+        d = stats.paired_delta(_ok(base), _ok(others[0]))
+        mc = stats.mcnemar_exact(_ok(base), _ok(others[0]))
+        if d["gain"] is not None:
+            if d.get("zero_var"):
+                rng = "样本内无变异，区间不可估"
+            elif d["lo"] is None:
+                rng = "算不出区间（只有 1 条可比题）"
+            else:
+                rng = f"{d['lo'] * 100:+.1f} ~ {d['hi'] * 100:+.1f} 个点"
+            out.append(
+                f"- **配对对比**（{label(others[0])} 相对 {label(base)}）："
+                f"{d['n']} 条同题，净增益 **{d['gain'] * 100:+.1f} 个点**，95% 区间 {rng}；"
+                f"修好 {d['fixed']} 条 / 弄坏 {d['broke']} 条，McNemar p = {mc['p']:.3f}。"
+            )
+            out.append(f"- **判定**：{stats.verdict(d['lo'], d['hi'], d['n'], p=mc['p'])}。\n")
+            if mc["p"] < 0.05 and (d["lo"] or 0) > 0:
+                out.append(
+                    "> 修好的条数显著多于弄坏的条数，且区间不含 0 —— 这个改进可以写进结论。\n"
+                )
+            elif mc["p"] >= 0.05:
+                out.append(
+                    "> ⚠️ 修好与弄坏的条数差异不显著（p ≥ 0.05）。换句话说，这轮改动**还没证明自己有效**，"
+                    "可能只是换了几条题过了。别急着记成「提升」。\n"
+                )
+
+    out.append(
+        "\n**口径与局限**\n\n"
+        "- 区间假设各题独立同分布。实际不成立：同一条款衍生出的多道题高度相关，"
+        "真实区间**比这里更宽**，所以这里的数字是乐观估计。\n"
+        "- 只代表这 125 条题，不代表真实用户的问题分布；上线前需后台跟跑验证。\n"
+        "- 题目由开发者自己编写且反复看过，分数天然偏高 —— 这是所有自建评测集的通病，"
+        "解法是留一份从不用于调参的 holdout 终评。\n"
+    )
+
+    # ---------- 六、局限与下一步 ----------
     review = len([r for r in base["records"] if r.get("needs_review")])
-    out.append("\n## 五、局限与下一步\n")
+    out.append("\n## 六、局限与下一步\n")
     out.append(
         f"- 有 **{review} 条**用例的事实断言标了 `needs_review`：仓库不含知识库 PDF，"
         "这些 `must_contain` 需要按真实语料核校后才能当准数。"

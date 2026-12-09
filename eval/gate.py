@@ -25,7 +25,9 @@ import sys
 
 # 基线取自当前数据集的 mock 输出。改数据集要同步改这里 ——
 # 这是有意的：数据集变了，基线就该被重新确认一次，而不是自动跟着漂。
-MIN_CASES = 125
+# 用例数下限按 split 分开定。dev 是 92 条、holdout 33 条、全量 125 条 ——
+# 用同一把尺子量不同分母的集合，改完切分就会把自己判红。
+MIN_CASES_BY_SPLIT = {"dev": 90, "holdout": 30, "all": 125}
 MIN_TSR = 0.75
 MIN_GROUNDING = 0.50
 MIN_RECALL = 0.70
@@ -58,12 +60,15 @@ def main() -> int:
     cases = d.get("cases", 0)
     records = d.get("records") or []
     normal_rate, normal_n = process_ok_excluding_fault(records)
+    # 老结果文件没有 split 字段，当时跑的就是全量。
+    split = d.get("split") or "all"
+    min_cases = MIN_CASES_BY_SPLIT.get(split, MIN_CASES_BY_SPLIT["all"])
 
     checks: list[tuple[str, bool, str]] = [
         (
             "用例数完整",
-            cases >= MIN_CASES,
-            f"{cases} 条（基线 ≥{MIN_CASES}，少了通常是数据集被误删）",
+            cases >= min_cases,
+            f"{cases} 条（split={split}，基线 ≥{min_cases}；少了通常是数据集被误删）",
         ),
         (
             "非故障用例无异常",
@@ -92,7 +97,7 @@ def main() -> int:
         ),
     ]
 
-    print(f"评测门禁 · {d.get('suite')} / {d.get('adapter')} / {d.get('variant')}")
+    print(f"评测门禁 · {d.get('suite')} / {split} / {d.get('adapter')} / {d.get('variant')}")
     bad = 0
     for name, ok, detail in checks:
         print(f"  {'✓' if ok else '✗'} {name}: {detail}")

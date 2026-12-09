@@ -22,6 +22,7 @@ sys.path.insert(0, HERE)
 
 from adapters import LiveAdapter, MockAdapter  # noqa: E402
 from metrics import answer_pass, grounding, recall_at_k, summarize, trace_ok  # noqa: E402
+from splits import SPLIT_CHOICES, banner, filter_cases  # noqa: E402
 
 SUITES = {
     "static": "datasets/qa_static.jsonl",  # 编号密集 / 参数密集 / 语义
@@ -72,6 +73,12 @@ def main() -> None:
     ap.add_argument("--adapter", default="mock", choices=["mock", "live"])
     ap.add_argument("--variant", default="hybrid-v1", choices=["hybrid-v1", "vector-baseline"])
     ap.add_argument("--doc", default=None, help="live 模式下绑定的文档 hash")
+    ap.add_argument(
+        "--split",
+        default="dev",
+        choices=list(SPLIT_CHOICES),
+        help="dev=调参用（默认），holdout=只做终评，all=全量出总账",
+    )
     ap.add_argument("--out", default=os.path.join(HERE, "results"))
     args = ap.parse_args()
 
@@ -83,6 +90,11 @@ def main() -> None:
     for name, path in SUITES.items():
         if args.suite in ("all", name):
             cases.extend(load(os.path.join(HERE, path)))
+    # 切分放在「按套件取题」之后：--suite 与 --split 是两个正交的维度，
+    # 可以只跑某一类的 holdout（排查专项），也可以跑全量的 dev（日常）。
+    cases = filter_cases(cases, args.split)
+
+    print(f"\n{banner(args.split)}（{len(cases)} 条）\n")
 
     records: list[dict] = []
     t0 = time.time()
@@ -118,9 +130,12 @@ def main() -> None:
 
     stamp = time.strftime("%Y%m%d-%H%M%S")
     os.makedirs(args.out, exist_ok=True)
-    out = os.path.join(args.out, f"{args.suite}-{args.adapter}-{args.variant}-{stamp}.json")
+    out = os.path.join(
+        args.out, f"{args.suite}-{args.split}-{args.adapter}-{args.variant}-{stamp}.json"
+    )
     payload = {
         "suite": args.suite,
+        "split": args.split,
         "adapter": args.adapter,
         "variant": args.variant,
         "runs_per_case": args.runs,

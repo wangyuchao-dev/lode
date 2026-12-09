@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/wangyuchao-dev/lode/actions/workflows/ci.yml/badge.svg)](https://github.com/wangyuchao-dev/lode/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
-![Tests](https://img.shields.io/badge/tests-236-brightgreen)
+![Tests](https://img.shields.io/badge/tests-266-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-74.9%25-brightgreen)
 ![Eval](https://img.shields.io/badge/eval-125%20cases-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -37,7 +37,7 @@
 
 ![对话界面](docs/images/ui-chat.png)
 
-它不是一个 RAG demo。236 个离线单测、125 条分层评测、四个 CI job、Prometheus 指标、OpenTelemetry 链路追踪、Docker 镜像，都是真的在跑：
+它不是一个 RAG demo。266 个测试、125 条分层评测、四个 CI job、Prometheus 指标、OpenTelemetry 链路追踪、Docker 镜像，都是真的在跑：
 
 ![调用链：一次建库、一次问答的每个环节耗时](docs/images/ui-trace.png)
 
@@ -77,7 +77,7 @@
 
 | 指标 | 实测 | 怎么读 |
 |---|---|---|
-| 任务成功率 TSR | **92.8%** | 首次即通过才算过，不取「至少过一次」 |
+| 任务成功率 TSR | **92.8%**（116/125） | 首次即通过才算过，不取「至少过一次」；分母含 10 条故障注入，排除后为 92.2% |
 | 证据支撑度 | 0.85 | 答案逐句与证据比 token 重叠，≥0.5 才算被支撑 |
 | 过程成功率 | **99.2%** | 唯一一条失败是 DashScope SSL 抖动，不是代码问题 |
 | recall@3 | 0.94 | 期望片段进前 3 的比例；修好父块页码后从 0.57 升上来 |
@@ -98,7 +98,21 @@
 
 **这套数字的用途是定位短板，不是对外报绝对分**：多轮从 64% 到 92.9% 不是模型变强了，而是修掉了「断言写第一轮、判最后一轮」和「省略式追问不触发改写」两个缺陷；现在最弱的是多跳 87.5%。
 
-单元测试 **236 个**，`pytest` **不联网、不花钱、不依赖数据库**，约 12 秒跑完，覆盖率 **74.9%**（CI 门槛 65%）。
+#### 这些数字有多少把握
+
+上面每一格都是点估计。同一个系统换一批同等难度的题重跑，分数会变 —— 变多少是有数的：
+
+- 125 条里含 10 条故障注入（判「兜底话术是否得体」）。按 `metrics.summarize` 的口径排除这 10 条，
+  TSR 是 **106/115 = 92.2%**，95% 区间 **85.8% ~ 95.8%**，半宽 ±5.0 个点。
+  也就是说：**两版差距小于 5 个点时，这个评测集分辨不出来**。
+- 分层之后区间更宽，因为分母小了：多跳 16 条 ±16.3、多文档 10 条 ±19.3、多轮 14 条 ±15.1。
+  「多跳改好了 10 个点」这种话，用现有样本量**证明不了**。
+- 口径与实现见 `eval/stats.py`（Wilson 区间 / 逐题配对差 / McNemar 精确检验），
+  单测在 `tests/test_eval_stats.py`。报告里每个 TSR 都带分子分母和 ±值，不单给一个百分比。
+
+所以对外报数字时，写法是「115 条离线集 92.2% ±5.0」，不是「92.8%」。
+
+单元测试 **266 个**，`pytest` **不联网、不花钱、不依赖数据库**，约 13 秒跑完，覆盖率 **74.9%**（CI 门槛 65%）。
 
 ## 快速开始
 
@@ -149,11 +163,12 @@ core/         errors（五类错误 + 重试策略）· context_budget（上下�
               tasks（异步建库任务）· config_check（生产配置自检）
 tools/        registry（function calling 注册表）· mcp_adapter（MCP 描述互转）
 skills/       registry（懒加载）· fault-code-lookup/SKILL.md（示例技能）
-eval/         七维评测框架（125 条 / 7 类，见下方「评测」）
+eval/         七维评测框架（125 条 / 7 类，92 dev + 33 holdout，含统计区间，见下方「评测」）
 api/          main（装配）· deps（懒加载）· middleware（请求 ID）· ratelimit · security（鉴权）
               routes/ops（health / ready / version）· chat · documents · tasks · debug（/api/traces）
-tests/        14 个文件 236 例：core / wiring / agent_infra / data_pipeline / ingestion / chunks
-              parent_child_wiring / tasks / tracing / production / e2e_smoke / eval_cases / logging
+tests/        16 个文件 266 例：core / wiring / agent_infra / data_pipeline / ingestion / chunks
+              parent_child_wiring / tasks / tracing / production / eval_cases / eval_stats / eval_splits
+              logging / e2e_smoke
 samples/      7 份样例语料（见 samples/README.md）：常规文档 / 错误码手册 / 带页眉页脚 / 扫描件 / 长文档 …
 web/          index.html（对话页）· trace.html（调用链瀑布图）
 scripts/      check.ps1（与 CI 同款）· lint.ps1 · test.ps1 · loadtest.py · make_samples.py
@@ -278,15 +293,21 @@ curl -X POST -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/j
 
 不报单一「准确率」，而是拆七维：**结果 / 检索 / 证据 / 过程 / 稳定性 / 成本 / 安全**。
 用例 **125 条 / 7 类**（静态 45 / 多轮 14 / 多跳 16 / 多文档 10 / 无答案 12 / 安全 18 / 故障 10），
-可离线跑、不花钱。
+可离线跑、不花钱。其中 **92 条用于调参，33 条 holdout 锁起来只做终评**（分层留出，每类至少 3 条）。
 
 ```bash
 python eval/verify_cases.py                                                     # 先校验：每条证据都能在原文找到
-python eval/runner.py --suite all --runs 1 --adapter mock --variant hybrid-v1    # 验证链路（CI 跑这个）
-python eval/runner.py --suite all --runs 1 --adapter live                        # 真跑，按用例绑定文档
+python eval/runner.py --suite all --runs 1 --adapter mock --variant hybrid-v1    # 验证链路（CI 跑这个，默认 dev）
+python eval/runner.py --suite all --runs 1 --adapter live                        # 真跑（默认 dev 92 条）
+python eval/runner.py --suite all --adapter live --split all                     # 出总账（125 条，写简历用这个）
+python eval/runner.py --suite all --adapter live --split holdout                 # 终评（33 条，只跑一次）
 python eval/gate.py "$(ls -t eval/results/*.json | head -1)"                     # 门禁
-python eval/report.py eval/results/a.json eval/results/b.json > report.md        # 版本对比
+python eval/report.py eval/results/a.json eval/results/b.json > report.md        # 版本对比（带区间与 p 值）
 ```
+
+每个数字都带区间：总分 **92.2% ±5.0**（115 条），分层最宽到 **±19.3**（多文档 10 条）。
+口径见 `eval/stats.py`；holdout 名单见 `eval/splits.py`；理由见
+[eval/README.md](eval/README.md) 的「每个数字都带区间」与「33 条锁起来」两节。
 
 - 设计口径：[docs/eval-framework.md](docs/eval-framework.md)（七维怎么定义、静态/动态为什么分开、TSR 为什么只取首次）
 - 跑法与用例格式：[eval/README.md](eval/README.md)
@@ -404,10 +425,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1
 
 ## 已知边界
 
-- **多轮已从 64% 修到 92.9%**：修的是两个缺陷（断言写错轮次、省略式追问不触发改写），不是换了模型
-- **现在最弱的是多跳 87.5%**：答案要跨两处以上拼接时，单轮检索容易只捞到一半
+- **多轮已从 64% 修到 92.9%**：修的是两个缺陷（断言写错轮次、省略式追问不触发改写），不是换了模型。
+  但 14 条题里只修好 4 条（零回归），McNemar p=0.125 —— **方向明确，幅度不能声称**
+- **现在最弱的是多跳 87.5%**：16 条、区间 64%~97%，答案要跨两处以上拼接时单轮检索容易只捞到一半。
+  想证明这一类改好了，得先把这一类扩到 40 条以上
 - **多轮改写多一次模型调用**：p95 从 14.7s 涨到 33s，这是「准一点」换「慢一点」的显式取舍
-- 125 条仍是从 7 份样例语料里出的题，换语料要重跑；绝对值看趋势，别当行业基准
+- 125 条出题自 7 份样例语料，换语料必须重跑；绝对值看趋势，别当行业基准。
+  33 条 holdout 是 2026-12-09 才锁的，之前的调参也打开过 —— 它是前瞻隔离，别声称「测试集从没碰过」
 - 34 题的 A/B 只测召回，且样本量小 —— 它回答「混合检索有没有用」，不回答「系统准不准」
 - 单机 SQLite，没有并发压测；多 worker 下会话绑定仍在进程内存里（代码注释里写明了）
 - BM25 用 bi-gram 切词（不依赖 jieba），中文长词召回略弱于分词方案
