@@ -134,7 +134,7 @@ copy .env.example .env      # 然后填入 DASHSCOPE_API_KEY
 
 ```bash
 # 拉现成镜像，或 docker compose up -d --build 本地构建
-docker pull ghcr.io/wangyuchao-dev/lode:1.12.1
+docker pull ghcr.io/wangyuchao-dev/lode:1.13.0
 ```
 
 传一份 PDF 到 `uploads/`（或走 `POST /api/documents` 上传），系统会切分、向量化、写入 `indexing/chroma_db/`。

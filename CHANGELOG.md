@@ -3,7 +3,13 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [1.13.0] - 2026-12-09
+
+`1.12.1 → 1.13.0`（minor）：新增统计区间与数据集切分。
+
+**一处行为变化**：`runner.py` 的 `--split` 默认 `dev`，所以原来的
+`--suite all` 从 125 条变成 92 条 —— 要出全量总账必须显式 `--split all`。
+旧结果文件没有 `split` 字段，报告与门禁都按全量解读，历史数字不受影响。
 
 ### Added · 给评测加统计口径
 

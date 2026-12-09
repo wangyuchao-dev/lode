@@ -6,13 +6,14 @@
 # 0. 自检数据集：每条证据能不能在原文找到（10 秒，不需要 Key）
 python eval/verify_cases.py
 
-# 1. 验证链路（mock，不需要 API Key，30 秒跑完）
+# 1. 验证链路（mock，不需要 API Key，30 秒跑完；默认只跑 dev 92 条）
 python eval/runner.py --suite all --runs 1 --adapter mock --variant hybrid-v1
 
 # 2. 过门禁：断言评测链路本身有效（CI 里跑的就是这一步）
 python eval/gate.py "$(ls -t eval/results/*.json | head -1)"
 
 # 3. 真跑（需要 DASHSCOPE_API_KEY + 已入库的向量库）
+#    默认 dev；出全量总账加 --split all，终评加 --split holdout（只跑一次）
 python eval/runner.py --suite all --runs 1 --adapter live --doc <file_hash>
 
 # 4. 出报告（可传多个结果文件做版本对比）

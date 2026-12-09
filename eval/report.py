@@ -96,6 +96,11 @@ def main() -> None:
         f"- 提示词指纹：`{(base.get('prompt_version') or {}).get('sha256', '未记录')}`"
         "（config/prompts.py 的内容哈希；指纹变了就说明换了提示词）\n"
     )
+    if not base.get("records"):
+        out.append(
+            "\n> ⚠️ **这份结果没有任何用例记录**：下面所有指标都是空的或 0，"
+            "不代表系统表现 —— 先查 runner 是不是过滤掉了全部用例（`--suite` / `--split` 组合）。\n"
+        )
     if split == "holdout":
         out.append(
             "\n> ⚠️ **这是 holdout 集的结果**：33 条题，只在终评时跑。"

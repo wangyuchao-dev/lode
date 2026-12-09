@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lode-rag"
-version = "1.12.1"
+version = "1.13.0"
 description = "矿脉 · 企业知识库问答 Agent（意图路由 + 三层记忆 + 混合检索 + 精排 + 七维评测）"
 readme = "README.md"
 requires-python = ">=3.12"

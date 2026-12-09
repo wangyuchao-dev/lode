@@ -100,8 +100,10 @@ def compare(prev: dict[str, Any], curr: dict[str, Any]) -> dict[str, Any]:
         "mcnemar": mc,
         "per_suite": per_suite,
         # 「只有一边有」的用例说明两次跑的不是同一套题，差值直接失去意义。
-        "only_in_prev": sorted(set(first_run(prev, False)) - set(first_run(curr, False))),
-        "only_in_curr": sorted(set(first_run(curr, False)) - set(first_run(prev, False))),
+        # 与 common 同口径（排除 fault）：否则 fault 那 10 条会一直挂在「题集不一致」里，
+        # 变成噪音，把真正的差异盖住。fault 被删由 gate 的用例数检查兜底。
+        "only_in_prev": sorted(set(first_run(prev)) - set(first_run(curr))),
+        "only_in_curr": sorted(set(first_run(curr)) - set(first_run(prev))),
     }
 
 
@@ -110,8 +112,14 @@ def to_markdown(c: dict[str, Any], prev_name: str = "prev", curr_name: str = "cu
         return "—" if x is None else f"{x * 100:.1f}%"
 
     d = c["delta"]
-    if d["lo"] is None:
-        gain_txt = f"{pct(d['gain'])} 点（样本不足，算不出区间）"
+    if d["gain"] is None:
+        gain_txt = "—（没有可比用例）"
+    elif d.get("zero_var"):
+        # 所有题变化方向一致：样本内没有变异，区间会塌成一个点。
+        # 这时候写「+0.0 ~ +0.0」等于宣称精确，其实是这批题提供不了误差信息。
+        gain_txt = f"{d['gain'] * 100:+.1f} 点（样本内无变异，区间不可估）"
+    elif d["lo"] is None:
+        gain_txt = f"{d['gain'] * 100:+.1f} 点（样本不足，算不出区间）"
     else:
         gain_txt = (
             f"{d['gain'] * 100:+.1f} 点（95% 区间 {d['lo'] * 100:+.1f} ~ {d['hi'] * 100:+.1f}）"
