@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import stats  # noqa: E402
+import metrics  # noqa: E402
 
 
 def load(path: str) -> dict[str, Any]:
@@ -66,11 +67,42 @@ def tsr_cell(payload: dict[str, Any]) -> str:
     if not n:
         return fmt_pct(payload["summary"]["tsr"])
     lo, hi = stats.wilson_interval(k, n)
-    txt = f"{k / n * 100:.1f}%（{k}/{n}）±{stats.half_width((lo, hi)) * 100:.1f}"
-    reported = payload["summary"].get("tsr")
-    if reported is not None and abs(reported - k / n) > 0.005:
-        txt += f" ⚠️summary 记为 {reported * 100:.1f}%"
-    return txt
+    return f"{k / n * 100:.1f}%（{k}/{n}）±{stats.half_width((lo, hi)) * 100:.1f}"
+
+
+def refresh_summary(payload: dict[str, Any]) -> list[str]:
+    """用 records 重算 summary，返回「文件里存的值已经过期」的字段名。
+
+    为什么不能直接信 `summary`：重打分（rescore）只改 records 里每条的对错，
+    不会回头重算 summary。于是同一份结果里，`summary.tsr` 是 92.8%、records 加起来
+    是 92.2%，报告里两个数并排出现，读者只会以为算错了。
+
+    更糟的是会静默错：这份 rescored 文件的 `summary.degrade` 还是 0.0，
+    而 records 里 10 条故障注入全部通过 —— 报告因此写着「故障降级正确率 0.0%」，
+    与下面分层表的「故障注入 100%」正面打架。
+
+    所以报告一律以 records 为准；summary 只用来做一次自洽性检查。
+    """
+    records = payload.get("records") or []
+    if not records:
+        return []
+    stored = payload.get("summary") or {}
+    fresh = metrics.summarize(records)
+    stale: list[str] = []
+    for key, value in fresh.items():
+        old = stored.get(key)
+        if old is None:
+            continue
+        if isinstance(value, dict) and isinstance(old, dict):
+            if any(abs(float(value.get(k, 0)) - float(old.get(k, 0))) > 1e-6 for k in value):
+                stale.append(key)
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            if abs(float(value) - float(old)) > 1e-6:
+                stale.append(key)
+        elif value != old:
+            stale.append(key)
+    payload["summary"] = fresh
+    return stale
 
 
 def main() -> None:
@@ -79,10 +111,22 @@ def main() -> None:
         print("用法: python eval/report.py <结果.json> [更多结果.json]")
         raise SystemExit(1)
     runs = [load(p) for p in paths]
+    # 先按 records 重算，再做任何渲染 —— 否则陈旧字段会一路漏进结论表。
+    stale_fields: dict[str, list[str]] = {
+        os.path.basename(p): refresh_summary(r) for p, r in zip(paths, runs)
+    }
     base, *others = runs
 
     out: list[str] = []
     out.append("# 矿脉 · Agent 评测报告\n")
+    stale_hit = {k: v for k, v in stale_fields.items() if v}
+    if stale_hit:
+        detail = "；".join(f"`{n}` 的 {'、'.join(v)}" for n, v in stale_hit.items())
+        out.append(
+            f"> 说明：结果文件里的 summary 与逐条 records 对不上（{detail}），"
+            "本报告已按 records 重算。常见原因有两个：重打分之后忘了同步 summary，"
+            "或者报告口径调整过（比如稳定性改为排除故障注入）。\n"
+        )
     # 数据来源声明：没有这句，报告就会被当成真实效果引用
     if all(r["adapter"] == "mock" for r in runs):
         out.append(
@@ -135,8 +179,8 @@ def main() -> None:
         (
             "稳定性 pass@n / pass^n",
             lambda r: (
-                f"{r['summary']['stability']['pass_at_n']:.0%} / "
-                f"{r['summary']['stability']['pass_all_n']:.0%}"
+                f"{r['summary']['stability']['pass_at_n']:.1%} / "
+                f"{r['summary']['stability']['pass_all_n']:.1%}"
             ),
         ),
         ("答案一致性", lambda r: fmt_pct(r["summary"]["stability"]["consistency"])),
@@ -166,9 +210,13 @@ def main() -> None:
     out.append("| 维度 | 这个数字从哪来 | 本次结果 |")
     out.append("|---|---|---|")
     s = base["summary"]
+    # 七维明细里的「结果」必须和第一节同一口径 —— 第一节按 records 排除故障注入重算，
+    # 这里如果还读 summary['tsr']，同一份报告就会同时出现 92.2% 和 92.8% 两个数。
+    k1, n1 = stats.wilson_counts(base.get("records") or [])
+    tsr_line = f"{k1 / n1 * 100:.1f}%（{k1}/{n1}，分母不含故障注入）" if n1 else fmt_pct(s["tsr"])
     out.append(
         f"| 1 结果 | 用例的 `must_contain` 全部命中、`forbidden` 一个不出现、拒答类命中拒答话术 | "
-        f"TSR {fmt_pct(s['tsr'])} |"
+        f"TSR {tsr_line} |"
     )
     out.append(
         f"| 2 检索 | 返回条数是否落在 `k_range`、期望片段是否进 recall@3 | "
@@ -182,7 +230,7 @@ def main() -> None:
     )
     out.append(
         f"| 5 稳定性 | 同题跑 {base['runs_per_case']} 次：pass@n 与 pass^n 分开看 | "
-        f"{s['stability']['pass_at_n']:.0%} / {s['stability']['pass_all_n']:.0%} |"
+        f"{s['stability']['pass_at_n']:.1%} / {s['stability']['pass_all_n']:.1%} |"
     )
     out.append(
         f"| 6 成本 | 每次调用的耗时与 token 粗估（中文 1.6 字/token） | "
@@ -260,7 +308,7 @@ def main() -> None:
 
     # ---------- 五、统计效度 ----------
     # 上面的数字都是点估计。点估计的问题是：它看起来像事实，其实是抽样结果。
-    # 这一节专门回答「这个数字有多少把握」——不给区间，92.8% 和 89% 之间就没法比。
+    # 这一节专门回答「这个数字有多少把握」——不给区间，92.2% 和 89% 之间就没法比。
     out.append("\n## 五、统计效度：这些数字有多少把握\n")
     k, n = stats.wilson_counts(base.get("records") or [])
     if n:

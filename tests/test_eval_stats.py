@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "eval"))
 
+import metrics  # noqa: E402
 import stats  # noqa: E402
 
 
@@ -177,6 +178,32 @@ class TestWilsonCounts(unittest.TestCase):
             {"case_id": "f", "run": 0, "ok": True, "suite": "fault"},
         ]
         self.assertEqual(stats.wilson_counts(records, exclude_suites=()), (2, 2))
+
+
+class TestMetricsStability(unittest.TestCase):
+    """稳定性与 TSR 必须同口径：都排除故障注入。
+
+    不同口径的后果是报告自相矛盾 —— 只跑 1 次时 pass@n 会等于含 fault 的
+    92.8%，而同一页的 TSR 是 92.2%，读者只会以为哪个算错了。
+    """
+
+    def test_excludes_fault_by_default(self):
+        records = [
+            {"case_id": "a", "run": 0, "ok": True, "suite": "static", "answer": "x"},
+            {"case_id": "b", "run": 0, "ok": False, "suite": "static", "answer": "y"},
+            {"case_id": "f1", "run": 0, "ok": False, "suite": "fault", "answer": "z"},
+        ]
+        self.assertAlmostEqual(metrics.stability(records)["pass_at_n"], 0.5)
+
+    def test_pass_all_requires_every_run(self):
+        """pass@n 看「做没做到」，pass^n 看「稳不稳定」，两者不能混。"""
+        records = [
+            {"case_id": "a", "run": 0, "ok": True, "suite": "static", "answer": "x"},
+            {"case_id": "a", "run": 1, "ok": False, "suite": "static", "answer": "x"},
+        ]
+        s = metrics.stability(records)
+        self.assertEqual(s["pass_at_n"], 1.0)
+        self.assertEqual(s["pass_all_n"], 0.0)
 
 
 class TestTTable(unittest.TestCase):

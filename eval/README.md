@@ -23,6 +23,12 @@ python eval/report.py eval/results/a.json eval/results/b.json > eval/results/rep
 python eval/compare.py eval/results/旧.json eval/results/新.json
 ```
 
+> 报告里的每个数都从逐条 `records` 重算，**不信结果文件里的 `summary` 字段**。
+> 原因是重打分只改每条的对错、不会回头重算 summary，于是同一份文件里会出现
+> `summary.tsr = 92.8%` 而 records 加起来 `106/115 = 92.2%` 的情况；
+> 更隐蔽的是 `summary.degrade` 还停在 0.0，报告就会写「故障降级 0%」，
+> 与分层表的「故障注入 100%」正面打架。`report.py` 现在把两者不一致的字段名列在报告开头。
+
 ## 分层：125 条用例，7 类
 
 一个总 TSR 说明不了问题 —— 可能是编号题差了，也可能是「该拒答时敢不敢拒答」差了。

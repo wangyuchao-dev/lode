@@ -252,7 +252,7 @@ def verdict(
 
 
 def fmt_pm(est: float | None, half: float | None, digits: int = 1) -> str:
-    """`92.8% ±4.6` 这种写法。缺失区间时只给点估计，不编一个 0。"""
+    """`92.2% ±5.0` 这种写法。缺失区间时只给点估计，不编一个 0。"""
     if est is None:
         return "—"
     if half is None:

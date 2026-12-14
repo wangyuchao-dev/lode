@@ -3,6 +3,35 @@
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Fixed · 让报告里的数字自己先对得上
+
+起因是一次全量核对：拿 `all-live-rescored.json` 重新出报告，同一页上同时出现
+「TSR 92.2%（106/115）」和「故障降级正确率 0.0%」，而下面分层表里「故障注入 100%」。
+三个数字互相矛盾，读者只会认为算错了。
+
+根因是报告信了结果文件里的 `summary` 字段。重打分（rescore）只改 records 里每条的对错，
+不会回头重算 summary，于是这份文件的 `summary.tsr` 停在 92.8%、`summary.degrade` 停在 0.0、
+`summary.stability` 停在 81.6%，而 records 重算是 92.2% / 100% / 92.2%。
+
+改了三处：
+
+- **`eval/report.py`**：渲染前用 `metrics.summarize(records)` 重算整份 summary，
+  并把「文件里存的值与重算不一致」的字段名列在报告开头。七维明细里「1 结果」
+  也改成与结论表同源 —— 之前它读 summary，所以同一份报告会并排出现 92.2% 和 92.8%。
+- **`eval/metrics.py`**：`stability()` 默认排除故障注入，与 TSR 同口径。
+  那 10 条本来就是被注入 500 / 超时的，「重复跑是否稳定」对它没有意义；
+  混进来会让只跑 1 次时的 pass@n 变成含 fault 的 92.8%，与 TSR 92.2% 并排出现。
+  配了 2 个单测守住（`TestMetricsStability`），全量 266 → **268** 例。
+- **`eval/results/` 三份报告重新生成**：12-03 那份改用当天的原始结果文件
+  （TSR 102/115 = 88.7%，重判前），12-09 与 sample 按新逻辑重出。
+
+顺带对齐的事实错误：`core/tracing.py` 与 `docs/observability.md` 写「一次问答 9 个 span」，
+实际问答是 5 个（chat + retrieve 四段），9 个是问答 5 + 建库 4 的总数；
+`docs/index.html` 的「五个 span」同样改成分开写。`README` 的「约 20 秒跑完」
+改为实测的 7 秒（带覆盖率统计 20 秒）。
+
 ## [1.13.0] - 2026-12-09
 
 `1.12.1 → 1.13.0`（minor）：新增统计区间与数据集切分。
@@ -29,7 +58,7 @@
 - **`eval/report.py`**：TSR 带分子分母与区间（同一份数据含故障注入是 92.8%、
   不含是 92.2%，差值就藏在分母里）；分层表加 95% 区间与「这个样本能分辨多少」；
   新增「五、统计效度」一节，写清区间含义、可分辨阈值、三条局限。
-- **`tests/test_eval_stats.py`**（新增，21 个用例）：8/10 的 Wilson 区间对回教科书值、
+- **`tests/test_eval_stats.py`**（新增，22 个用例）：8/10 的 Wilson 区间对回教科书值、
   配对差手算核对、McNemar 在 14:0 与 8:6 两种情形下的判定、`zero_var` 退化、
   重复运行不重复计数。
 

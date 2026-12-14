@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/wangyuchao-dev/lode/actions/workflows/ci.yml/badge.svg)](https://github.com/wangyuchao-dev/lode/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
-![Tests](https://img.shields.io/badge/tests-266-brightgreen)
+![Tests](https://img.shields.io/badge/tests-268-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-74.9%25-brightgreen)
 ![Eval](https://img.shields.io/badge/eval-125%20cases-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -37,7 +37,7 @@
 
 ![对话界面](docs/images/ui-chat.png)
 
-它不是一个 RAG demo。266 个测试、125 条分层评测、四个 CI job、Prometheus 指标、OpenTelemetry 链路追踪、Docker 镜像，都是真的在跑：
+它不是一个 RAG demo。268 个测试、125 条分层评测、四个 CI job、Prometheus 指标、OpenTelemetry 链路追踪、Docker 镜像，都是真的在跑：
 
 ![调用链：一次建库、一次问答的每个环节耗时](docs/images/ui-trace.png)
 
@@ -113,7 +113,7 @@
 所以对外报数字时，写法是「115 条离线集 92.2% ±5.0」，不是「92.8%」。
 这套口径是怎么定下来的、哪三个「提升」被它判成了噪声，写在[《我的评测告诉我：别太相信我的评测》](https://juejin.cn/post/7716866621315563554)里。
 
-单元测试 **266 个**，`pytest` **不联网、不花钱、不依赖数据库**，约 20 秒跑完，覆盖率 **74.9%**（CI 门槛 65%）。
+单元测试 **268 个**，`pytest` **不联网、不花钱、不依赖数据库**，约 7 秒跑完（带覆盖率统计约 20 秒），覆盖率 **74.9%**（CI 门槛 65%）。
 
 ## 快速开始
 
@@ -167,7 +167,7 @@ skills/       registry（懒加载）· fault-code-lookup/SKILL.md（示例技�
 eval/         七维评测框架（125 条 / 7 类，92 dev + 33 holdout，含统计区间，见下方「评测」）
 api/          main（装配）· deps（懒加载）· middleware（请求 ID）· ratelimit · security（鉴权）
               routes/ops（health / ready / version）· chat · documents · tasks · debug（/api/traces）
-tests/        16 个文件 266 例：core / wiring / agent_infra / data_pipeline / ingestion / chunks
+tests/        16 个文件 268 例：core / wiring / agent_infra / data_pipeline / ingestion / chunks
               parent_child_wiring / tasks / tracing / production / eval_cases / eval_stats / eval_splits
               logging / e2e_smoke
 samples/      7 份样例语料（见 samples/README.md）：常规文档 / 错误码手册 / 带页眉页脚 / 扫描件 / 长文档 …
