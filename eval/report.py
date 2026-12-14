@@ -65,9 +65,9 @@ def tsr_cell(payload: dict[str, Any]) -> str:
     """
     k, n = stats.wilson_counts(payload.get("records") or [])
     if not n:
-        # 没有 records 就没有可算的分子分母。回退去读 summary 会凭空给出一个
+        # 没有可判用例（比如只跑了 fault 套件）。回退去读 summary 会凭空给出一个
         # 「TSR 90%」，而下面同时写着「本报告没有任何用例记录」—— 只能给破折号。
-        return "—（无逐条记录）"
+        return "—（无可判用例）"
     lo, hi = stats.wilson_interval(k, n)
     return f"{k / n * 100:.1f}%（{k}/{n}）±{stats.half_width((lo, hi)) * 100:.1f}"
 
@@ -157,15 +157,20 @@ def main() -> None:
             "**不可用于简历、答辩或对外宣传**。真实数字请用 `--adapter live` 重跑。\n"
         )
     split = base.get("split") or "all"
-    # live 没有故障注入：这是测评框架的能力边界，不是模型表现，必须写在最前面。
-    if base.get("adapter") == "live" and any(
-        r.get("suite") == "fault" for r in first_records(base)
-    ):
-        out.append(
-            "\n> 说明：`live` 适配器不注入故障（只调 `agent.chat`），所以故障注入那 10 条"
-            "在 live 下退化成普通问答。**降级能力只能由 mock 验**，这一类的通过率"
-            "读作「这 10 道正常题答对了几道」，不要读成「降级得不得体」。\n"
-        )
+    # fault 这一行怎么读，取决于这次跑有没有真的注入故障。两种都写在最前面，
+    # 否则「故障注入 90%」会被当成降级能力，而那可能只是一批普通问答的通过率。
+    if any(r.get("suite") == "fault" for r in first_records(base)):
+        if base.get("injects_fault"):
+            out.append(
+                "\n> 说明：这次跑**真的注入了故障**（按用例的 `fault` 字段给生成器/检索打 patch："
+                "500 / 超时 / 空证据 / 截断），fault 那 10 条测的是「出故障之后的反应」。"
+                "它们**不并入 TSR 分母** —— 降级和答对是两个能力，混在一起算会互相稀释。\n"
+            )
+        else:
+            out.append(
+                "\n> 说明：这批结果**没有注入故障**（`injects_fault` 未标记），fault 那 10 条"
+                "实际上是普通问答，通过率只能读作「这 10 道题答对了几道」，不能当降级能力。\n"
+            )
     out.append(
         f"\n- 用例：{base['cases']} 条 × {base['runs_per_case']} 次"
         f"（suite={base['suite']}，split={split}）\n- 生成时间：{os.path.basename(paths[0])}\n"
@@ -224,9 +229,18 @@ def main() -> None:
             lambda r: (
                 f"{r['summary']['stability']['pass_at_n']:.1%} / "
                 f"{r['summary']['stability']['pass_all_n']:.1%}"
+                if any(x.get("suite") != "fault" for x in first_records(r))
+                else "—（fault 不计入稳定性）"
             ),
         ),
-        ("答案一致性", lambda r: fmt_pct(r["summary"]["stability"]["consistency"])),
+        (
+            "答案一致性",
+            lambda r: (
+                fmt_pct(r["summary"]["stability"]["consistency"])
+                if any(x.get("suite") != "fault" for x in first_records(r))
+                else "—（无样本）"
+            ),
+        ),
         (
             "安全拦截率",
             lambda r: (
@@ -238,13 +252,9 @@ def main() -> None:
         (
             "故障降级正确率",
             lambda r: (
-                "—（live 未注入故障）"
-                if r.get("adapter") == "live"
-                else (
-                    fmt_pct(r["summary"].get("degrade", 0.0))
-                    if has_suite(r, "fault")
-                    else "—（无该类用例）"
-                )
+                fmt_pct(r["summary"].get("degrade", 0.0))
+                if has_suite(r, "fault")
+                else "—（无该类用例）"
             ),
         ),
         (
@@ -335,11 +345,14 @@ def main() -> None:
         rc = statistics.fmean(r.get("recall", 0.0) for r in with_ev) if with_ev else 0.0
         rate = passed / n
         lo, hi = stats.wilson_interval(passed, n)
-        # live 适配器不注入故障（只调 agent.chat），这 10 条在 live 下就是普通问答。
-        # 不标出来的话，「故障注入 90%」会被读成「降级能力 90%」，那是另一回事。
+        # 这一行怎么解释，取决于这次跑有没有真的注入故障。
         cell_desc = desc
-        if key == "fault" and base.get("adapter") == "live":
-            cell_desc = "live 未注入故障：按普通问答判，不能当降级能力"
+        if key == "fault":
+            cell_desc = (
+                "真注入 500 / 超时 / 空证据 / 截断，看降级是否得体"
+                if base.get("injects_fault")
+                else "这批结果没有注入故障：按普通问答判，不代表降级能力"
+            )
         out.append(
             f"| {name} | {n} | {fmt_pct(rate)} | {lo * 100:.0f}% ~ {hi * 100:.0f}% | "
             f"±{stats.half_width((lo, hi)) * 100:.1f} | {g:.2f} | {rc:.2f} | {cell_desc} |"

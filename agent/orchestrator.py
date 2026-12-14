@@ -31,6 +31,10 @@ from config.setting import QaConfig
 from core.tracing import span
 from querying.pipeline import RagPipeline
 
+# 降级话术。Agent 层和路由层共用这一条 —— 两处各写一份的话，
+# 改文案时必然漏一处，用户会看到两种口径的同一件事。
+DEGRADED_ANSWER = "服务暂时不可用，请稍后重试。如果反复出现，把这个问题的截图反馈给管理员。"
+
 
 def _content_attr(config, which: str, text: str) -> dict:
     """按配置决定要不要把原文写进 span。
@@ -337,7 +341,15 @@ class Agent:
         memory.add_ai(answer or "", self._llm)
 
     def chat(self, session_id: str, question: str) -> dict[str, Any]:
-        """一次性问答：走完 prepare() 后把整段答案取回来"""
+        """一次性问答：走完 prepare() 后把整段答案取回来。
+
+        异常兜底放在这一层，不放路由层 —— 和根 span 同样的理由：HTTP 普通问答、
+        脚本调用、评测跑批都从这里进。兜底埋在 `api/routes/chat.py` 的话，
+        不走 HTTP 的调用方（评测、脚本）拿到的是裸异常，等于「降级能力只对浏览器生效」。
+        `chat_stream` 那边是 yield 一个 error 事件，语义不同，但同样不抛给调用方。
+
+        降级时**不写记忆**：一次失败的问答进历史，下一轮改写会把它当上下文。
+        """
         question = (question or "").strip()
         # 根 span 放在这一层，不放路由层：HTTP 普通/流式、脚本、评测跑批都从这里进，
         # 埋在这里才能保证「任何入口的 trace 都是一棵完整的树」。
@@ -350,46 +362,64 @@ class Agent:
             zy={"question_chars": len(question)},
             **_content_attr(self._config, "input", question),
         ) as sp:
-            plan = self.prepare(session_id, question)
+            try:
+                plan = self.prepare(session_id, question)
 
-            if plan["kind"] == "answer":
-                answer = plan["answer"]
-            else:
-                memory = self._get_memory(session_id)
-                if plan["route"] == "rag":
-                    raw = self._rag.generate_answer(
-                        question,
-                        memory.build_context(self._config.history_limit),
-                        plan["context"],
-                    )
-                    # 生成后校验：证据里找不到的错误码/数字/日期一律拦掉换保守话术。
-                    # 放在这里而不是流式里，是因为流式已经把字吐给前端了，收不回来。
-                    answer, plan["postcheck"] = self._rag.verify(raw, plan["evidence"])
-                elif plan["route"] == "chitchat":
-                    answer = self._answer_chitchat(question, memory)
+                if plan["kind"] == "answer":
+                    answer = plan["answer"]
                 else:
-                    answer = self._answer_with_prompt(plan["route"], question, memory)["answer"]
+                    memory = self._get_memory(session_id)
+                    if plan["route"] == "rag":
+                        raw = self._rag.generate_answer(
+                            question,
+                            memory.build_context(self._config.history_limit),
+                            plan["context"],
+                        )
+                        # 生成后校验：证据里找不到的错误码/数字/日期一律拦掉换保守话术。
+                        # 放在这里而不是流式里，是因为流式已经把字吐给前端了，收不回来。
+                        answer, plan["postcheck"] = self._rag.verify(raw, plan["evidence"])
+                    elif plan["route"] == "chitchat":
+                        answer = self._answer_chitchat(question, memory)
+                    else:
+                        answer = self._answer_with_prompt(plan["route"], question, memory)["answer"]
 
-            self._remember(session_id, question, answer)
+                self._remember(session_id, question, answer)
 
-            if sp is not None:
-                sp.set_attribute("zy.intent", plan["intent"] or "")
-                sp.set_attribute("zy.route", plan["route"] or "")
-                sp.set_attribute("zy.evidence", len(plan["evidence"] or []))
-                sp.set_attribute("zy.relaxed", bool(plan.get("relaxed")))
-                for k, v in _content_attr(self._config, "output", answer).items():
-                    sp.set_attribute(k, v)
+                if sp is not None:
+                    sp.set_attribute("zy.intent", plan["intent"] or "")
+                    sp.set_attribute("zy.route", plan["route"] or "")
+                    sp.set_attribute("zy.evidence", len(plan["evidence"] or []))
+                    sp.set_attribute("zy.relaxed", bool(plan.get("relaxed")))
+                    for k, v in _content_attr(self._config, "output", answer).items():
+                        sp.set_attribute(k, v)
 
-        return {
-            "answer": answer,
-            "intent": plan["intent"],
-            "confidence": plan["confidence"],
-            "route": plan["route"],
-            "evidence": plan["evidence"],
-            "search_query": plan["search_query"],
-            "session_id": session_id,
-            "postcheck": plan.get("postcheck"),
-        }
+                return {
+                    "answer": answer,
+                    "intent": plan["intent"],
+                    "confidence": plan["confidence"],
+                    "route": plan["route"],
+                    "evidence": plan["evidence"],
+                    "search_query": plan["search_query"],
+                    "session_id": session_id,
+                    "postcheck": plan.get("postcheck"),
+                }
+            except Exception as exc:  # 模型超时 / 503 / 检索异常，任何一条都会抛
+                import traceback
+
+                traceback.print_exc()
+                if sp is not None:
+                    sp.set_attribute("zy.route", "error")
+                    sp.set_attribute("zy.error", type(exc).__name__)
+                return {
+                    "answer": DEGRADED_ANSWER,
+                    "intent": "error",
+                    "confidence": 0.0,
+                    "route": "error",
+                    "evidence": [],
+                    "search_query": None,
+                    "session_id": session_id,
+                    "postcheck": None,
+                }
 
     def chat_stream(self, session_id: str, question: str):
         """

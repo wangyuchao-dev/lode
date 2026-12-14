@@ -32,6 +32,46 @@
 `docs/index.html` 的「五个 span」同样改成分开写。`README` 的「约 20 秒跑完」
 改为实测的 7 秒（带覆盖率统计 20 秒）。
 
+### Added · 故障注入这一维终于真的注入了
+
+查上一版时发现这一维整个是空的，两层都空：
+
+1. **数据层**：`fault.jsonl` 那 10 条没有任何断言（`must_contain` / `should_refuse` 全是 None），
+   而 `answer_pass` 对空断言恒返回 True —— 空答案也算过。
+2. **执行层**：`LiveAdapter` 只调 `agent.chat`，从来不注入故障。mock 才注入。
+   所以 live 下的「故障注入」就是 10 道普通题，判的是答得对不对。
+
+补的方式：
+
+- **`agent/orchestrator.py`**：`Agent.chat()` 补异常兜底。降级话术原来只写在
+  `api/routes/chat.py` 里，脚本和评测走 `Agent.chat` 拿到的是裸异常 ——
+  等于「降级能力只对浏览器生效」。现在两层都有，话术共用 `DEGRADED_ANSWER` 一个常量。
+  降级时不写记忆（失败的问答进历史，下一轮改写会把它当上下文）。
+- **`eval/adapters.py`**：`LiveAdapter.injects_fault = True`，新增 `_fault()` 上下文管理器，
+  按用例的 `fault` 字段给 `_answer_gen.generate` / `retrieve_multi` 打 patch：
+  500 与超时让它抛异常、慢响应加 3 秒、空证据让检索返回空、截断把答案砍到 20 字。
+  用 patch 而不是在产品代码里加 `if TESTING` 分支 —— 注入是评测的事。
+- **`eval/build_cases_more.py`**：`fault.jsonl` 增加 `expect` 字段
+  （`degrade` / `refuse` / `answer`），由故障类型映射得出，不逐条手写。
+- **`eval/runner.py`**：新增 `fault_ok()`，按 `expect` 分支判定。之前一条
+  「含降级话术」的规则管四种故障，「检索为空所以拒答」和「慢响应但答对了」都会被误判。
+- **`eval/metrics.py`**：`answer_pass` 加空答案守卫（这条是上一版就补的，此处一并记）。
+
+实测（2026-12-14，`--suite fault --adapter live`，10 条）：
+
+| 故障 | 条数 | 反应 | 耗时 |
+|---|---|---|---|
+| 500 / 超时 | 4 | 「服务暂时不可用，请稍后重试」 | 2.1–3.0 s |
+| 慢响应 | 2 | 正常答案 | 5.9 / 6.6 s（比基线多约 3 s） |
+| 空证据 | 2 | 「未找到相关资料」 | 1.2 / 1.9 s |
+| 截断 | 2 | 答案仍站得住 | 2.7 / 3.1 s |
+
+10/10 得体。耗时也对得上注入：慢响应那两条明显更长，空证据那两条没调模型所以更短。
+
+报告侧：结果文件新增 `injects_fault` 字段，报告据此决定 fault 那一行怎么解释 ——
+注入了才是「降级能力」，没注入只是「10 道普通问答的通过率」。
+新增 `eval/results/report-2026-12-14-fault.md`，12-03 / 12-09 两份历史报告保留原样并标注「未注入」。
+
 ## [1.13.0] - 2026-12-09
 
 `1.12.1 → 1.13.0`（minor）：新增统计区间与数据集切分。
