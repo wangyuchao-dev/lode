@@ -227,13 +227,20 @@ def trace_ok(run: dict[str, Any]) -> bool:
 # ---------- 维度 5：稳定性 ----------
 
 
-def stability(runs: Sequence[dict[str, Any]]) -> dict[str, float]:
+def stability(
+    runs: Sequence[dict[str, Any]], exclude_suites: Sequence[str] = ("fault",)
+) -> dict[str, float]:
     """同一问题重复 N 次：
 
     · pass_at_n  —— 至少通过一次的比例（宽松，看「能不能做到」）
     · pass_all_n —— 每次都通过的比例（严格，看「稳不稳定」）
     · consistency—— 答案完全相同（归一化后哈希一致）的比例
+
+    默认排除故障注入，与 TSR 同口径。fault 那 10 条本来就是被注入 500 / 超时的，
+    「重复跑是否稳定」对它没有意义；混进来会让只跑 1 次时的 pass@n 等于
+    含 fault 的 92.8%，而 TSR 是 92.2%，两个数并排出现只会让人以为算错了。
     """
+    runs = [r for r in runs if r.get("suite") not in exclude_suites]
     by_case: dict[str, list[dict[str, Any]]] = {}
     for r in runs:
         by_case.setdefault(r["case_id"], []).append(r)

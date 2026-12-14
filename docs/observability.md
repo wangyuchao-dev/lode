@@ -107,7 +107,7 @@ JSONL 每行一条 span，字段：
 ```
 
 文件超过 8 MB 整体轮转（旧的留一份 `.1`），避免长期运行把磁盘写满。
-`SimpleSpanProcessor` 而不是 `BatchSpanProcessor`：一次问答不到 10 个 span、每条 <1 ms，
+`SimpleSpanProcessor` 而不是 `BatchSpanProcessor`：一次问答 5 个 span、每条 <1 ms，
 用同步写换「打开页面就有」，这个交换是划算的。
 
 ## 五、一次真实排查怎么走

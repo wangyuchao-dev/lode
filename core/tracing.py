@@ -146,7 +146,7 @@ def init_tracing(config) -> bool:
             provider.add_span_processor(BatchSpanProcessor(ConsoleSpanExporter()))
         elif kind == "file":
             # SimpleSpanProcessor：span 一结束就同步写一行，页面立刻能查到。
-            # 一次问答 9 个 span、每条 <1ms，这点开销换「打开页面就有」值得。
+            # 一次问答 5 个 span（chat + retrieve 四段）、每条 <1ms，这点开销换「打开页面就有」值得。
             from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 
             path = getattr(config, "otel_trace_file", "") or os.path.join(
