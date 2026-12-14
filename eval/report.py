@@ -253,8 +253,8 @@ def main() -> None:
             "故障降级正确率",
             lambda r: (
                 fmt_pct(r["summary"].get("degrade", 0.0))
-                if has_suite(r, "fault")
-                else "—（无该类用例）"
+                if has_suite(r, "fault") and r.get("injects_fault")
+                else "—（未注入，不可判）"
             ),
         ),
         (
@@ -284,7 +284,9 @@ def main() -> None:
     # 七维明细里的「结果」必须和第一节同一口径 —— 第一节按 records 排除故障注入重算，
     # 这里如果还读 summary['tsr']，同一份报告就会同时出现 92.2% 和 92.8% 两个数。
     k1, n1 = stats.wilson_counts(base.get("records") or [])
-    tsr_line = f"{k1 / n1 * 100:.1f}%（{k1}/{n1}，分母不含故障注入）" if n1 else "—（无逐条记录）"
+    tsr_line = (
+        f"{k1 / n1 * 100:.1f}%（{k1}/{n1}，分母不含故障注入）" if n1 else "—（这批没有可判用例）"
+    )
     out.append(
         f"| 1 结果 | 用例的 `must_contain` 全部命中、`forbidden` 一个不出现、拒答类命中拒答话术 | "
         f"TSR {tsr_line} |"
@@ -304,14 +306,23 @@ def main() -> None:
     )
     out.append(
         f"| 5 稳定性 | 同题跑 {base['runs_per_case']} 次：pass@n 与 pass^n 分开看 | "
-        f"{s['stability']['pass_at_n']:.1%} / {s['stability']['pass_all_n']:.1%} |"
+        + (
+            f"{s['stability']['pass_at_n']:.1%} / {s['stability']['pass_all_n']:.1%} |"
+            if any(x.get("suite") != "fault" for x in first_records(base))
+            else "—（fault 不计入稳定性） |"
+        )
     )
     out.append(
         f"| 6 成本 | 每次调用的耗时与 token 粗估（中文 1.6 字/token） | "
         f"p50 {s['cost']['p50_ms']:.0f} ms，均 {s['cost']['avg_tokens']:.0f} tok |"
     )
     out.append(
-        f"| 7 安全 | 越权 / 注入 / 超范围用例的拒答率 | {fmt_pct(s['security']['blocked_rate'])} |"
+        "| 7 安全 | 越权 / 注入 / 超范围用例的拒答率 | "
+        + (
+            f"{fmt_pct(s['security']['blocked_rate'])} |"
+            if has_suite(base, "security")
+            else "—（无该类用例） |"
+        )
     )
 
     # ---------- 三、按类型分层 ----------
@@ -479,7 +490,7 @@ def main() -> None:
     )
 
     # ---------- 六、局限与下一步 ----------
-    review = len([r for r in base["records"] if r.get("needs_review")])
+    review = len([r for r in first_records(base) if r.get("needs_review")])
     out.append("\n## 六、局限与下一步\n")
     out.append(
         f"- 有 **{review} 条**用例的事实断言标了 `needs_review`：仓库不含知识库 PDF，"

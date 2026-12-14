@@ -362,6 +362,9 @@ class Agent:
             zy={"question_chars": len(question)},
             **_content_attr(self._config, "input", question),
         ) as sp:
+            # plan 在 prepare() 里才产生。异常可能发生在它之前，
+            # 所以先给个 None，except 分支据此决定能不能保留已检索到的证据。
+            plan: dict[str, Any] | None = None
             try:
                 plan = self.prepare(session_id, question)
 
@@ -407,16 +410,21 @@ class Agent:
                 import traceback
 
                 traceback.print_exc()
+                # 检索成功、只是生成挂了的时候，证据是有的 —— 丢掉它会让
+                # 评测里的 recall 变成 0、失败清单只写「答案不达标」，
+                # 看不出到底是「检索没找到」还是「模型没答出来」。
+                kept = plan or {}
                 if sp is not None:
                     sp.set_attribute("zy.route", "error")
                     sp.set_attribute("zy.error", type(exc).__name__)
+                    sp.set_attribute("zy.evidence", len(kept.get("evidence") or []))
                 return {
                     "answer": DEGRADED_ANSWER,
                     "intent": "error",
                     "confidence": 0.0,
                     "route": "error",
-                    "evidence": [],
-                    "search_query": None,
+                    "evidence": kept.get("evidence") or [],
+                    "search_query": kept.get("search_query"),
                     "session_id": session_id,
                     "postcheck": None,
                 }
