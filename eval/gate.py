@@ -136,7 +136,9 @@ def main() -> int:
         ),
     ]
     if stale:
-        print(f"  说明：文件里的 summary 与逐条 records 不一致（{'、'.join(stale)}），已按 records 重算")
+        print(
+            f"  说明：文件里的 summary 与逐条 records 不一致（{'、'.join(stale)}），已按 records 重算"
+        )
 
     print(f"评测门禁 · {d.get('suite')} / {split} / {d.get('adapter')} / {d.get('variant')}")
     bad = 0

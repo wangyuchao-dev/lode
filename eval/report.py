@@ -274,9 +274,7 @@ def main() -> None:
     # 七维明细里的「结果」必须和第一节同一口径 —— 第一节按 records 排除故障注入重算，
     # 这里如果还读 summary['tsr']，同一份报告就会同时出现 92.2% 和 92.8% 两个数。
     k1, n1 = stats.wilson_counts(base.get("records") or [])
-    tsr_line = (
-        f"{k1 / n1 * 100:.1f}%（{k1}/{n1}，分母不含故障注入）" if n1 else "—（无逐条记录）"
-    )
+    tsr_line = f"{k1 / n1 * 100:.1f}%（{k1}/{n1}，分母不含故障注入）" if n1 else "—（无逐条记录）"
     out.append(
         f"| 1 结果 | 用例的 `must_contain` 全部命中、`forbidden` 一个不出现、拒答类命中拒答话术 | "
         f"TSR {tsr_line} |"
