@@ -72,7 +72,9 @@ quote-style = "double"
 # ---------------- 测试 ----------------
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --strict-markers"
+# 不在这里放 -q：调用方再加一个 -q 就成 -qq，pytest 连「267 passed」那行都不打，
+# 本地跑完只看进度条会以为没结果。要简洁就在命令行自己加。
+addopts = "--strict-markers"
 filterwarnings = [
     "ignore::DeprecationWarning",
 ]
@@ -88,7 +90,7 @@ omit = [
 ]
 
 [tool.coverage.report]
-# 当前实测 74.95%（pytest --cov，与 CI 同一条命令）；门槛定 65 —— 留出重构时的正常波动，
+# 当前实测 74.91%（pytest --cov，与 CI 同一条命令）；门槛定 65 —— 留出重构时的正常波动，
 # 又能挡住「新加一堆没测的代码把覆盖率拖垮」
 fail_under = 65
 show_missing = true

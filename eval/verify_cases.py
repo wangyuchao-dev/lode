@@ -70,9 +70,13 @@ def pages_of(doc: str) -> list[str]:
     out: list[str] = []
     for p in pages:
         page_no = (p.metadata or {}).get("page")
-        while len(out) <= (page_no if page_no is not None else len(out)):
+        # 缺页元数据时退回「当前长度」当下标。原来写的是
+        # `while len(out) <= (page_no if page_no is not None else len(out))`，
+        # page_no 为 None 时条件恒真，会一直 append 空串把进程挂死。
+        idx = page_no if page_no is not None else len(out)
+        while len(out) <= idx:
             out.append("")
-        out[page_no if page_no is not None else len(out) - 1] = p.page_content
+        out[idx] = p.page_content
     _PAGES_CACHE[doc] = out
     return out
 

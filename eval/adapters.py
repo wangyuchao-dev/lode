@@ -61,6 +61,10 @@ class MockAdapter:
        不能当真实效果写进简历或答辩。真实数字请用 --adapter live 跑。
     """
 
+    # 这个适配器会真的模拟 500 / 超时 / 空证据 / 截断，所以 fault 套件
+    # 在 mock 下测的是「降级得不得体」。
+    injects_fault = True
+
     PROFILES = {
         "vector-baseline": {
             "static": 0.60,
@@ -288,7 +292,13 @@ class LiveAdapter:
 
     文档绑定有两种模式：显式传 document_hash 时全部绑这一份（单文档实验用）；
     不传时按用例 expected_evidence 里的文档名逐条绑定（全量评测必须走这条）。
+
+    **不注入故障**：这里只调 agent.chat，没有 500 / 超时 / 截断的模拟。
+    也就是说 fault 套件在 live 下退化成 10 条普通问答，判的是「答得对不对」，
+    不是「崩了以后降级得不得体」。降级能力目前只有 mock 能验。
     """
+
+    injects_fault = False
 
     def __init__(self, document_hash: str | None = None) -> None:
         self._agent = None

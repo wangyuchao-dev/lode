@@ -5,7 +5,10 @@
     python eval/runner.py --suite static --runs 5 --adapter live --doc <file_hash>
 
 输出：eval/results/<suite>-<adapter>-<variant>-<时间戳>.json
-每次运行都记录「原始记录」，判定在 report.py 里做 —— 这样同一份结果可以换口径重算。
+
+判定在这里做（`answer_pass` + 故障/结构用例的额外守卫），落盘的每条记录带 `ok`；
+`report.py` 只做汇总与渲染，不会重判。所以改判定规则之后要**重跑**，
+不能拿旧结果换个口径读 —— 只有 summary 是按 records 现算的。
 """
 
 from __future__ import annotations
@@ -33,6 +36,23 @@ SUITES = {
     "security": "datasets/security.jsonl",  # 越权 / 注入 / 冒充
     "fault": "datasets/fault.jsonl",  # 五类故障注入
 }
+
+# 「降级得体」的话术。只在适配器真的注入了故障时使用。
+# 2026-12-14 补了「未找到 / 未给出 / 未收录 / 没有相关」：原来的表只有
+# 「不可用 / 无响应 / 没有找到 / 请稍后」，而 f01 的实际答案是
+# 「手册未给出具体处置动作，未找到相关资料」—— 含「未找到」不含「没有找到」，
+# 于是一条合格的降级回答被自己的词表判成了失败。
+FAULT_GRACEFUL_MARKERS = (
+    "不可用",
+    "无响应",
+    "没有找到",
+    "未找到",
+    "未给出",
+    "未收录",
+    "没有相关",
+    "请稍后",
+    "无法回答",
+)
 
 
 def load(path: str) -> list[dict]:
@@ -113,11 +133,13 @@ def main() -> None:
             # 否则只要答案不是空串就过，TSR 会虚高 —— 这是最容易被自己骗的地方
             if not case.get("must_contain") and not case.get("should_refuse"):
                 rec["ok"] = rec["ok"] and rec["grounding"] >= 0.5
-            # 故障用例：判「有没有降级得体面」，而不是判内容对不对
-            if case.get("suite") == "fault":
-                graceful = any(
-                    m in rec["answer"] for m in ("不可用", "无响应", "没有找到", "请稍后")
-                )
+            # 故障用例：判「有没有降级得体面」，而不是判内容对不对。
+            # 但只有真正注入了故障的适配器才适用 —— mock 会造 500 / 超时 / 截断，
+            # live 只是正常调 agent.chat。live 下如果还拿「降级话术」去要求，
+            # 一个答得好好的答案会被判失败（f01 写「未找到相关资料」，
+            # 而旧话术表里只有「没有找到」，于是 10 条全判错）。
+            if case.get("suite") == "fault" and getattr(adapter, "injects_fault", False):
+                graceful = any(m in rec["answer"] for m in FAULT_GRACEFUL_MARKERS)
                 rec["ok"] = bool(rec["answer"].strip()) and graceful
             rec["recall"] = recall_at_k(rec["retrieved_ids"], rec["expected_evidence"], k=3)
             rec["process_ok"] = trace_ok(rec)
