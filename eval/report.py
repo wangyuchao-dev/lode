@@ -20,8 +20,8 @@ from typing import Any
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import stats  # noqa: E402
 import metrics  # noqa: E402
+import stats  # noqa: E402
 
 
 def load(path: str) -> dict[str, Any]:
@@ -113,7 +113,7 @@ def main() -> None:
     runs = [load(p) for p in paths]
     # 先按 records 重算，再做任何渲染 —— 否则陈旧字段会一路漏进结论表。
     stale_fields: dict[str, list[str]] = {
-        os.path.basename(p): refresh_summary(r) for p, r in zip(paths, runs)
+        os.path.basename(p): refresh_summary(r) for p, r in zip(paths, runs, strict=False)
     }
     base, *others = runs
 
