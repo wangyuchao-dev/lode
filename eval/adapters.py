@@ -394,14 +394,30 @@ class LiveAdapter:
             with mock.patch.object(gen, "generate", side_effect=slow):
                 yield
         elif fault == "empty_evidence":
-            empty = {"context": "", "evidence": [], "search_query": "", "relaxed": False}
+            # 字段与 retrieve_multi 的真实返回对齐。只给 4 个键也跑得通（prepare 只读 3 个），
+            # 但那是「刚好没炸」—— 加一个调用方读 doc_count 就会 KeyError。
+            empty = {
+                "answer": "",
+                "context": "",
+                "evidence": [],
+                "search_query": "",
+                "rewritten": "",
+                "doc_count": 0,
+                "doc_total": 0,
+                "context_stats": {},
+                "cached": False,
+                "relaxed": False,
+            }
             with mock.patch.object(rag, "retrieve_multi", return_value=empty):
                 yield
         elif fault == "truncated":
             orig = gen.generate
 
             def cut(*a: Any, **k: Any) -> str:
-                return str(orig(*a, **k))[:20]
+                full = str(orig(*a, **k))
+                # 按比例砍，不能写死 20 字：f09 的原文只有 19 字，[:20] 是恒等变换，
+                # 等于这条根本没注入故障，却又记着「注入成功」。
+                return full[: max(6, int(len(full) * 0.5))]
 
             with mock.patch.object(gen, "generate", side_effect=cut):
                 yield
@@ -421,6 +437,11 @@ class LiveAdapter:
         try:
             with self._fault(agent, case.get("fault", "")):
                 out = agent.chat(session, question)
+            # Agent.chat 自己兜住了异常（返回降级话术、route=error）。
+            # 不在这里记一笔的话，trace 里是 ok、process_ok 是 True ——
+            # 「过程成功率 100%」会把模型 500 盖住，门禁也就失明了。
+            if out.get("route") == "error" and not error:
+                error = "degraded: 模型或检索不可用，返回降级话术"
         except Exception as exc:  # 异常也要记录，不能中断整批
             out = {"answer": "", "evidence": []}
             error = f"{type(exc).__name__}: {exc}"

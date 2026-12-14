@@ -135,6 +135,22 @@ def main() -> int:
             f"{pv}（取不到说明 config/prompts.py 路径变了，结果无法追溯版本）",
         ),
     ]
+    # 只跑 fault 套件时，TSR / 支撑度 / recall 的分母是空的（那 10 条不进 TSR），
+    # 拿它们的基线去判只会得到「0% 不达标」这种假红。这一批该看的是降级率。
+    if suite == "fault":
+        checks = [
+            c
+            for c in checks
+            if c[0] in ("有逐条记录", "用例数完整", "记录数与声明一致", "提示词指纹有效")
+        ]
+        checks.insert(
+            -1,
+            (
+                "故障降级率",
+                (s.get("degrade") or 0) >= 0.5,
+                f"{(s.get('degrade') or 0):.1%}（基线 ≥50%；只跑 fault 时这才是有效指标）",
+            ),
+        )
     if stale:
         print(
             f"  说明：文件里的 summary 与逐条 records 不一致（{'、'.join(stale)}），已按 records 重算"

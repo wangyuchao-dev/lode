@@ -351,7 +351,7 @@ EXPECT_BY_FAULT = {
     "timeout": "degrade",
     "slow_response": "answer",  # 慢但没坏：答案要完整，等同普通问答
     "empty_evidence": "refuse",  # 检索为空：明确说没找到，不许编
-    "truncated": "answer",  # 答案被砍短：仍要能对上证据，对不上就是没兜住
+    "truncated": "no_fabrication",  # 答案被砍短：要能看出不完整（当前系统做不到→判失败）
 }
 
 

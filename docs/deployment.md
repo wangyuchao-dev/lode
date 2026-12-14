@@ -274,7 +274,7 @@ ENABLE_TRACING=1 OTEL_EXPORTER=otlp OTEL_ENDPOINT=http://127.0.0.1:4318/v1/trace
 它验的不是「效果好不好」，而是「评测链路还能不能分辨好坏」。
 CI 只跑 dev：每次提交都跑 holdout，等于每天看一眼答案，早晚会不自觉地往上凑。
 
-而且不止跑一遍，还有门禁（`eval/gate.py`）断言六件事：
+而且不止跑一遍，还有门禁（`eval/gate.py`）断言八项：
 
 ```
 评测门禁 · all / dev / mock / hybrid-v1
