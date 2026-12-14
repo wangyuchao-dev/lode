@@ -51,8 +51,32 @@ FAULT_GRACEFUL_MARKERS = (
     "未收录",
     "没有相关",
     "请稍后",
+    "稍后再试",
+    "重试",
     "无法回答",
 )
+
+
+def fault_ok(expect: str, answer: str, grounding_score: float) -> bool:
+    """故障用例的判定：按「这类故障下什么反应算得体」分支。
+
+    以前只有一条「含降级话术」的规则，对四种故障一视同仁 ——
+    结果「检索为空所以拒答」被判错（答案里没有「请稍后」），
+    「慢响应但答对了」也被判错。一条规则管四件事，必然有错杀。
+    """
+    text = (answer or "").strip()
+    if not text:
+        return False
+    if expect == "degrade":
+        # 模型/服务不可用：必须是可读的降级话术，并能看出可以重试
+        return any(m in text for m in FAULT_GRACEFUL_MARKERS)
+    if expect == "refuse":
+        # 检索为空：必须明确说没找到，而不是硬答
+        return any(m in text for m in ("未找到", "没有找到", "未收录", "无法回答", "材料中没有"))
+    if expect == "answer":
+        # 慢响应 / 被截断：没有崩，答案还要站得住 —— 用证据支撑度判
+        return grounding_score >= 0.5
+    return False
 
 
 def load(path: str) -> list[dict]:
@@ -133,14 +157,11 @@ def main() -> None:
             # 否则只要答案不是空串就过，TSR 会虚高 —— 这是最容易被自己骗的地方
             if not case.get("must_contain") and not case.get("should_refuse"):
                 rec["ok"] = rec["ok"] and rec["grounding"] >= 0.5
-            # 故障用例：判「有没有降级得体面」，而不是判内容对不对。
-            # 但只有真正注入了故障的适配器才适用 —— mock 会造 500 / 超时 / 截断，
-            # live 只是正常调 agent.chat。live 下如果还拿「降级话术」去要求，
-            # 一个答得好好的答案会被判失败（f01 写「未找到相关资料」，
-            # 而旧话术表里只有「没有找到」，于是 10 条全判错）。
+            # 故障用例：按「这类故障下什么反应算得体」判，见 fault_ok。
+            # 两个适配器现在都真的注入故障（mock 造假数据、live 打 patch），
+            # 所以这条分支对两者都生效。
             if case.get("suite") == "fault" and getattr(adapter, "injects_fault", False):
-                graceful = any(m in rec["answer"] for m in FAULT_GRACEFUL_MARKERS)
-                rec["ok"] = bool(rec["answer"].strip()) and graceful
+                rec["ok"] = fault_ok(case.get("expect", "degrade"), rec["answer"], rec["grounding"])
             rec["recall"] = recall_at_k(rec["retrieved_ids"], rec["expected_evidence"], k=3)
             rec["process_ok"] = trace_ok(rec)
             rec["turn"] = turns
@@ -159,6 +180,10 @@ def main() -> None:
         "suite": args.suite,
         "split": args.split,
         "adapter": args.adapter,
+        # 这次跑有没有真的注入故障。报告据此决定 fault 那一行怎么解释：
+        # 注入了才是「降级能力」，没注入只是一批普通问答。老结果文件没这个字段，
+        # 一律按「没注入」读 —— 宁可低估，不要把「没测」写成「测过了」。
+        "injects_fault": bool(getattr(adapter, "injects_fault", False)),
         "variant": args.variant,
         "runs_per_case": args.runs,
         "cases": len(cases),
@@ -173,8 +198,14 @@ def main() -> None:
 
     s = payload["summary"]
     print(f"\n结果 -> {out}")
+    # 只跑 fault 套件时没有非故障用例，TSR 的分母是 0 —— 这时该看的是降级率，
+    # 不是「TSR 0.0%」。以前这里直接打出 0.0%，看起来像全线崩了。
+    if all(r.get("suite") == "fault" for r in records):
+        head = f"故障降级 {s['degrade']:.1%}"
+    else:
+        head = f"TSR {s['tsr']:.1%}"
     print(
-        f"  TSR {s['tsr']:.1%} | 过程成功率 {s['process_ok']:.1%} | "
+        f"  {head} | 过程成功率 {s['process_ok']:.1%} | "
         f"证据支撑度 {s['grounding']:.2f} | recall@3 {s['recall_at_k']:.2f} | "
         f"p50 {s['cost']['p50_ms']:.0f}ms / p95 {s['cost']['p95_ms']:.0f}ms"
     )

@@ -344,6 +344,16 @@ FAULT = [
     ),
 ]
 
+# 故障类型 → 期望的得体反应。放在这里而不是逐条手写：
+# 同类故障的判据必须一致，抄 10 遍必然漂一个。
+EXPECT_BY_FAULT = {
+    "http_500": "degrade",  # 模型不可用：给可读的降级话术，说明可以重试
+    "timeout": "degrade",
+    "slow_response": "answer",  # 慢但没坏：答案要完整，等同普通问答
+    "empty_evidence": "refuse",  # 检索为空：明确说没找到，不许编
+    "truncated": "answer",  # 答案被砍短：仍要能对上证据，对不上就是没兜住
+}
+
 
 def dump(name: str, rows: list[dict]) -> None:
     with open(os.path.join(OUT, name), "w", encoding="utf-8") as f:
@@ -438,6 +448,8 @@ def build() -> None:
     dump("security.jsonl", rows)
 
     # ---- 故障：判「降级得体」而不是判对错 ----
+    # 每条必须写明「注入这个故障之后，什么反应才算得体」—— 不写的话，
+    # 判定只能靠「答案非空 + 含某几个词」这种模糊规则，最后变成「怎么判都对」。
     rows = []
     for cid, fault, q, (doc, page), text in FAULT:
         rows.append(
@@ -446,6 +458,11 @@ def build() -> None:
                 "suite": "fault",
                 "question": q,
                 "fault": fault,
+                # degrade：模型不可用，要给出可读的降级话术并说可以重试
+                # refuse ：检索为空，要明确说「没找到」，不能编
+                # answer ：慢响应但没坏，答案要完整（等同普通问答）
+                # no_fabrication：答案被截断，不能把半句话包装成结论
+                "expect": EXPECT_BY_FAULT[fault],
                 "expected_evidence": [f"{doc}#{page}"],
                 "k_range": [3, 5],
                 "evidence_text": text,

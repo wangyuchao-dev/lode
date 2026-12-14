@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 from fastapi import APIRouter, Form, HTTPException
 from fastapi.responses import StreamingResponse
 
+from agent.orchestrator import DEGRADED_ANSWER
 from api.deps import ServiceNotReady, get_agent
 from api.schemas import ChatRequest, ChatResponse, EvidenceItem, ResetResponse
 
@@ -59,8 +60,10 @@ def chat(req: ChatRequest):
 
         traceback.print_exc()
         print(f"[chat] 处理失败 session={req.session_id}: {type(e).__name__}: {e}")
+        # Agent.chat 自己已经兜了一层；能走到这里是兜底层本身也出了问题。
+        # 话术与 Agent 层共用同一个常量，避免两处文案漂移。
         return ChatResponse(
-            answer="服务暂时不可用，请稍后重试。如果反复出现，把这个问题的截图反馈给管理员。",
+            answer=DEGRADED_ANSWER,
             intent="error",
             confidence=0.0,
             route="error",

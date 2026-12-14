@@ -10,12 +10,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
 import time
 from collections.abc import Sequence
 from typing import Any
+from unittest import mock
 
 # ---------- 通用 ----------
 
@@ -293,12 +295,15 @@ class LiveAdapter:
     文档绑定有两种模式：显式传 document_hash 时全部绑这一份（单文档实验用）；
     不传时按用例 expected_evidence 里的文档名逐条绑定（全量评测必须走这条）。
 
-    **不注入故障**：这里只调 agent.chat，没有 500 / 超时 / 截断的模拟。
-    也就是说 fault 套件在 live 下退化成 10 条普通问答，判的是「答得对不对」，
-    不是「崩了以后降级得不得体」。降级能力目前只有 mock 能验。
+    **会注入故障**（2026-12-14 起）：`fault` 套件按 `case["fault"]` 在调用链上
+    打 patch —— 500/超时让生成器抛异常、慢响应加延迟、空证据让检索返回空、
+    截断把答案砍短。用 patch 而不是在产品代码里加 `if TESTING` 分支：
+    注入是评测的事，不该让被测代码知道自己在被考。
     """
 
-    injects_fault = False
+    injects_fault = True
+    # 慢响应的注入延迟。3 秒足够让 p95 明显变差，又不至于把评测拖到几分钟。
+    slow_seconds = 3.0
 
     def __init__(self, document_hash: str | None = None) -> None:
         self._agent = None
@@ -354,6 +359,55 @@ class LiveAdapter:
             print(f"  [bind] 用例 {case.get('id')} 文档不可用: {missing}")
         return bound
 
+    @contextlib.contextmanager
+    def _fault(self, agent: Any, fault: str):
+        """按 fault 类型在调用链上打 patch，只影响这一次 ask()。
+
+        注入点选在「生成器」和「检索」两个方法上，因为它们是最外层的可替换接缝：
+        再往里改就要动产品代码，再往外就测不到真实链路。
+        """
+        if not fault:
+            yield
+            return
+        rag = getattr(agent, "_rag", None)
+        gen = getattr(rag, "_answer_gen", None) if rag is not None else None
+        if rag is None or gen is None:
+            # 内部结构变了也不该让整批评测崩掉 —— 明说跳过，别静默降级成「没测」
+            print(f"  [fault] 找不到注入点（agent._rag._answer_gen），{fault} 未注入")
+            yield
+            return
+
+        if fault in ("http_500", "timeout"):
+
+            def boom(*_a: Any, **_k: Any) -> str:
+                raise RuntimeError(f"simulated {fault}")
+
+            with mock.patch.object(gen, "generate", side_effect=boom):
+                yield
+        elif fault == "slow_response":
+            orig = gen.generate
+
+            def slow(*a: Any, **k: Any) -> str:
+                time.sleep(self.slow_seconds)
+                return orig(*a, **k)
+
+            with mock.patch.object(gen, "generate", side_effect=slow):
+                yield
+        elif fault == "empty_evidence":
+            empty = {"context": "", "evidence": [], "search_query": "", "relaxed": False}
+            with mock.patch.object(rag, "retrieve_multi", return_value=empty):
+                yield
+        elif fault == "truncated":
+            orig = gen.generate
+
+            def cut(*a: Any, **k: Any) -> str:
+                return str(orig(*a, **k))[:20]
+
+            with mock.patch.object(gen, "generate", side_effect=cut):
+                yield
+        else:
+            yield
+
     def ask(
         self, case: dict[str, Any], turn: int = 0, session: str = "", run: int = 0
     ) -> dict[str, Any]:
@@ -365,7 +419,8 @@ class LiveAdapter:
         t0 = time.perf_counter()
         error = ""
         try:
-            out = agent.chat(session, question)
+            with self._fault(agent, case.get("fault", "")):
+                out = agent.chat(session, question)
         except Exception as exc:  # 异常也要记录，不能中断整批
             out = {"answer": "", "evidence": []}
             error = f"{type(exc).__name__}: {exc}"
