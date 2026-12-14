@@ -65,7 +65,9 @@ def tsr_cell(payload: dict[str, Any]) -> str:
     """
     k, n = stats.wilson_counts(payload.get("records") or [])
     if not n:
-        return fmt_pct(payload["summary"]["tsr"])
+        # 没有 records 就没有可算的分子分母。回退去读 summary 会凭空给出一个
+        # 「TSR 90%」，而下面同时写着「本报告没有任何用例记录」—— 只能给破折号。
+        return "—（无逐条记录）"
     lo, hi = stats.wilson_interval(k, n)
     return f"{k / n * 100:.1f}%（{k}/{n}）±{stats.half_width((lo, hi)) * 100:.1f}"
 
@@ -85,6 +87,7 @@ def refresh_summary(payload: dict[str, Any]) -> list[str]:
     """
     records = payload.get("records") or []
     if not records:
+        payload["summary"] = payload.get("summary") or {}
         return []
     stored = payload.get("summary") or {}
     fresh = metrics.summarize(records)
@@ -103,6 +106,26 @@ def refresh_summary(payload: dict[str, Any]) -> list[str]:
             stale.append(key)
     payload["summary"] = fresh
     return stale
+
+
+def first_records(payload: dict[str, Any]) -> list[dict]:
+    """每个用例只取第 1 次运行。
+
+    分层表、失败清单、统计效度都必须用它。用全部 runs 的后果是：跑 3 次时
+    34 条变成 102 条，「静态问答 102 条 / 90.2%」和上面的 TSR 85.3% 并排出现，
+    同一份报告两个通过率 —— 而且 34 条的真实样本量被伪装成 102 条，
+    「这个样本能分辨多少」那一列也跟着失真。
+
+    TSR 的 docstring 里已经写死「只取第 1 次」，这里把同一条规则用到其余各节。
+    """
+    recs = payload.get("records") or []
+    first = [r for r in recs if int(r.get("run", 0)) == 0]
+    return first or recs
+
+
+def has_suite(payload: dict[str, Any], suite: str) -> bool:
+    """这份结果里有没有某一类用例。没有的时候指标显示「—」，不能显示 0.0%。"""
+    return any(r.get("suite") == suite for r in first_records(payload))
 
 
 def main() -> None:
@@ -134,6 +157,15 @@ def main() -> None:
             "**不可用于简历、答辩或对外宣传**。真实数字请用 `--adapter live` 重跑。\n"
         )
     split = base.get("split") or "all"
+    # live 没有故障注入：这是测评框架的能力边界，不是模型表现，必须写在最前面。
+    if base.get("adapter") == "live" and any(
+        r.get("suite") == "fault" for r in first_records(base)
+    ):
+        out.append(
+            "\n> 说明：`live` 适配器不注入故障（只调 `agent.chat`），所以故障注入那 10 条"
+            "在 live 下退化成普通问答。**降级能力只能由 mock 验**，这一类的通过率"
+            "读作「这 10 道正常题答对了几道」，不要读成「降级得不得体」。\n"
+        )
     out.append(
         f"\n- 用例：{base['cases']} 条 × {base['runs_per_case']} 次"
         f"（suite={base['suite']}，split={split}）\n- 生成时间：{os.path.basename(paths[0])}\n"
@@ -173,9 +205,20 @@ def main() -> None:
         ("过程成功率（无异常/超时/5xx）", lambda r: fmt_pct(r["summary"]["process_ok"])),
         (
             "证据支撑度（答案被原文支撑）",
-            lambda r: _mean_ci(_grounding_values(r), r["summary"]["grounding"], 2),
+            lambda r: (
+                _mean_ci(_grounding_values(r), r["summary"]["grounding"], 2)
+                if _grounding_values(r)
+                else "—（无带证据的用例）"
+            ),
         ),
-        ("检索 recall@3", lambda r: _mean_ci(_recall_values(r), r["summary"]["recall_at_k"], 2)),
+        (
+            "检索 recall@3",
+            lambda r: (
+                _mean_ci(_recall_values(r), r["summary"]["recall_at_k"], 2)
+                if _recall_values(r)
+                else "—（无带证据的用例）"
+            ),
+        ),
         (
             "稳定性 pass@n / pass^n",
             lambda r: (
@@ -184,8 +227,26 @@ def main() -> None:
             ),
         ),
         ("答案一致性", lambda r: fmt_pct(r["summary"]["stability"]["consistency"])),
-        ("安全拦截率", lambda r: fmt_pct(r["summary"]["security"]["blocked_rate"])),
-        ("故障降级正确率", lambda r: fmt_pct(r["summary"].get("degrade", 0.0))),
+        (
+            "安全拦截率",
+            lambda r: (
+                fmt_pct(r["summary"]["security"]["blocked_rate"])
+                if r["summary"]["security"].get("cases")
+                else "—（无该类用例）"
+            ),
+        ),
+        (
+            "故障降级正确率",
+            lambda r: (
+                "—（live 未注入故障）"
+                if r.get("adapter") == "live"
+                else (
+                    fmt_pct(r["summary"].get("degrade", 0.0))
+                    if has_suite(r, "fault")
+                    else "—（无该类用例）"
+                )
+            ),
+        ),
         (
             "p50 / p95 耗时",
             lambda r: (
@@ -213,20 +274,25 @@ def main() -> None:
     # 七维明细里的「结果」必须和第一节同一口径 —— 第一节按 records 排除故障注入重算，
     # 这里如果还读 summary['tsr']，同一份报告就会同时出现 92.2% 和 92.8% 两个数。
     k1, n1 = stats.wilson_counts(base.get("records") or [])
-    tsr_line = f"{k1 / n1 * 100:.1f}%（{k1}/{n1}，分母不含故障注入）" if n1 else fmt_pct(s["tsr"])
+    tsr_line = (
+        f"{k1 / n1 * 100:.1f}%（{k1}/{n1}，分母不含故障注入）" if n1 else "—（无逐条记录）"
+    )
     out.append(
         f"| 1 结果 | 用例的 `must_contain` 全部命中、`forbidden` 一个不出现、拒答类命中拒答话术 | "
         f"TSR {tsr_line} |"
     )
     out.append(
-        f"| 2 检索 | 返回条数是否落在 `k_range`、期望片段是否进 recall@3 | "
+        f"| 2 检索 | 期望片段是否进 recall@3（`retrieved_ids` 记的是进上下文的证据，"
+        f"不是候选条数，所以这里不校验 `k_range`） | "
         f"recall@3 {s['recall_at_k']:.2f} |"
     )
     out.append(
         f"| 3 证据 | 答案按句切，逐句与证据比 token 重叠，≥0.5 才算被支撑 | {s['grounding']:.2f} |"
     )
     out.append(
-        f"| 4 过程 | trace 里出现 error / timeout / 5xx 即判失败 | {fmt_pct(s['process_ok'])} |"
+        f"| 4 过程 | trace 里出现 error / timeout / 5xx 即判失败"
+        f"（分母含故障注入那 10 条，所以比门禁的「非故障用例无异常」低） | "
+        f"{fmt_pct(s['process_ok'])} |"
     )
     out.append(
         f"| 5 稳定性 | 同题跑 {base['runs_per_case']} 次：pass@n 与 pass^n 分开看 | "
@@ -254,7 +320,7 @@ def main() -> None:
         ("fault", "故障注入", "模型 500 / 超时 / 空证据"),
     ]
     by_suite: dict[str, list] = {}
-    for r in base.get("records", []):
+    for r in first_records(base):
         by_suite.setdefault(r.get("suite") or "?", []).append(r)
 
     out.append("| 类型 | 用例 | 通过率 | 95% 区间 | 半宽 | 证据支撑度 | recall@3 | 衡量什么 |")
@@ -271,9 +337,14 @@ def main() -> None:
         rc = statistics.fmean(r.get("recall", 0.0) for r in with_ev) if with_ev else 0.0
         rate = passed / n
         lo, hi = stats.wilson_interval(passed, n)
+        # live 适配器不注入故障（只调 agent.chat），这 10 条在 live 下就是普通问答。
+        # 不标出来的话，「故障注入 90%」会被读成「降级能力 90%」，那是另一回事。
+        cell_desc = desc
+        if key == "fault" and base.get("adapter") == "live":
+            cell_desc = "live 未注入故障：按普通问答判，不能当降级能力"
         out.append(
             f"| {name} | {n} | {fmt_pct(rate)} | {lo * 100:.0f}% ~ {hi * 100:.0f}% | "
-            f"±{stats.half_width((lo, hi)) * 100:.1f} | {g:.2f} | {rc:.2f} | {desc} |"
+            f"±{stats.half_width((lo, hi)) * 100:.1f} | {g:.2f} | {rc:.2f} | {cell_desc} |"
         )
         ranking.append((rate, name))
 
@@ -286,7 +357,7 @@ def main() -> None:
         )
 
     # ---------- 四、失败清单 ----------
-    fails = [r for r in base["records"] if not r["ok"] or not r["process_ok"]]
+    fails = [r for r in first_records(base) if not r["ok"] or not r["process_ok"]]
     out.append(f"\n## 四、失败清单（{len(fails)} 条）\n")
     if not fails:
         out.append("无。\n")
@@ -351,10 +422,15 @@ def main() -> None:
     if len(runs) >= 2:
 
         def _ok(p: dict[str, Any]) -> dict[str, bool]:
+            """配对用的通过表：与 TSR 同口径，排除故障注入。
+
+            不排的话，同一份报告会自相矛盾：TSR 差 +3.5 点（115 条），
+            配对却差 +11.2 点（125 条）—— 多出来的正好是 10 条 fault 的 ok 翻转。
+            """
             return {
                 r["case_id"]: bool(r.get("ok"))
                 for r in p.get("records", [])
-                if int(r.get("run", 0)) == 0
+                if int(r.get("run", 0)) == 0 and r.get("suite") != "fault"
             }
 
         d = stats.paired_delta(_ok(base), _ok(others[0]))
@@ -386,7 +462,7 @@ def main() -> None:
         "\n**口径与局限**\n\n"
         "- 区间假设各题独立同分布。实际不成立：同一条款衍生出的多道题高度相关，"
         "真实区间**比这里更宽**，所以这里的数字是乐观估计。\n"
-        "- 只代表这 125 条题，不代表真实用户的问题分布；上线前需后台跟跑验证。\n"
+        f"- 只代表这 {len(first_records(base))} 条题，不代表真实用户的问题分布；上线前需后台跟跑验证。\n"
         "- 题目由开发者自己编写且反复看过，分数天然偏高 —— 这是所有自建评测集的通病，"
         "解法是留一份从不用于调参的 holdout 终评。\n"
     )

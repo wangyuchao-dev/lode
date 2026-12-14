@@ -66,6 +66,7 @@ span 名是业务语义（`retrieve.rerank`），但 `openinference.span.kind` �
 | `retrieve.rerank` | `RERANKER` | `zy.candidates`、`zy.candidate_n`、`zy.kept`、`reranker.output_documents.N.document.*` |
 | `retrieve.budget` | `CHAIN` | `zy.candidates`、`zy.kept`、`zy.tokens` |
 | `ingest.document` | `CHAIN` | `zy.file_hash`、`input.documents.0.document.url` |
+| `ingest.hash` | `CHAIN` | 无额外属性 —— 只用来把「哈希计算」这段耗时从总时长里分出来 |
 | `ingest.parse` | `CHAIN` | `zy.pages`、`zy.kept_ratio`、`zy.chunks`、`zy.parent_child` |
 | `ingest.embed` | `EMBEDDING` | `embedding.model_name`、`zy.chunks` |
 

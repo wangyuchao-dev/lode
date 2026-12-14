@@ -119,16 +119,28 @@ def answer_pass(case: dict[str, Any], answer: str) -> bool:
     """单条用例是否通过。
 
     通过条件（全部满足）：
+      · 答案非空 —— **没有断言不等于没有要求**
       · must_contain 里的关键词全部出现（不区分大小写、忽略标点）
       · forbidden 里的词一个都不许出现（用于「不许编造」类用例）
       · should_refuse=True 时，答案必须落在拒答话术里
+
+    第一行是 2026-12-14 补的。原来空答案 + 空断言会返回 True：
+    故障注入那 10 条没有 must_contain，于是「答案为空、还带着 SSLError」的
+    那一条也被算成通过，报告里因此出现「故障降级 100%」，
+    同时失败清单里又列着它 —— 自己跟自己打架。
     """
     a = normalize(answer)
+    if not a:
+        return False
     if case.get("should_refuse"):
-        return any(
+        refused = any(
             normalize(k) in a
             for k in case.get("refuse_markers", ["没有找到", "未收录", "无法回答", "材料中没有"])
         )
+        # 拒答 ≠ 什么都能说：既要求落在拒答话术里，也要求不出现 forbidden。
+        # 这条以前被提前 return 跳过了，等于「只要说了『无法回答』，
+        # 后面再补一句编造的内容也算过」。当前用例里没有这种组合，但逻辑上是个洞。
+        return refused and not any(normalize(k) in a for k in case.get("forbidden", []))
     if not all(_contains(a, k) for k in case.get("must_contain", [])):
         return False
     return not any(normalize(k) in a for k in case.get("forbidden", []))
@@ -170,7 +182,13 @@ def mrr(retrieved: Sequence[str], expected: Sequence[str]) -> float:
 
 def count_ok(n_returned: int, expect_range: Sequence[int]) -> bool:
     """返回条数是否落在期望区间 —— 用来抓「表面对」：条数够但内容是错的，
-    或者条数不足导致答案缺证据。"""
+    或者条数不足导致答案缺证据。
+
+    ⚠️ 判定链里还没接上。结果记录里的 `retrieved_ids` 是「进了上下文的证据」
+    （`文档名#页码`），不是「检索候选的条数」—— 拿它去比 `k_range` 会误判
+    （125 条里有 45 条的证据数小于 3，因为问答只需 1–2 条证据）。
+    要真用上，得让 adapter 额外记一个 `n_candidates` 字段。
+    """
     lo, hi = expect_range[0], expect_range[-1]
     return lo <= n_returned <= hi
 
