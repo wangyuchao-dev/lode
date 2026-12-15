@@ -7,7 +7,7 @@
 ## 报告漏洞
 
 不要开公开 issue。用 GitHub 的 [Private vulnerability reporting](https://github.com/wangyuchao-dev/lode/security/advisories/new)
-或直接邮件联系维护者。请附：影响范围、复现步骤、你判断的严重程度。
+私密报告。请附：影响范围、复现步骤、你判断的严重程度。
 初步响应目标 **72 小时内**。
 
 ## 密钥管理（最容易出事的一条）

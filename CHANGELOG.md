@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+### Fixed · 多 agent 终审修复（2026-12-15）
+
+- 重判叙事对齐实际文件：黑盒跑批（修完 4 处断言后）为 91.4%（201/220），只重判翻转 h30 一条到 91.8%（202/220）；README / CHANGELOG / eval-framework 同步改正。
+- `eval/gate.py`：修复 fault 专项跑批（dev 7 条 / holdout 3 条）被通用下限 8 误判的问题。
+- `.github/workflows/release.yml`：删除无 tag 约束的 `workflow_dispatch`，权限收敛为 `contents: read` + job 级 `packages: write`，补 concurrency。
+- README/CONTRIBUTING：补 `--bind-mode all` 复现命令；修正 p50/p95「265 轮」为实际的 230 条末轮记录；分支保护说明改成 GitHub 实际显示名与现状。
+- ISSUE_TEMPLATE 部署入口改指 SUPPORT；SECURITY 去掉不存在的邮箱；CoC 明确私密举报通道；CITATION `date-released` 对齐已发布的 v1.13.0（2026-12-09）。
+- `docs/data-and-storage.md`：缓存示例 `min_score` 0.45、检索耗时口径校准。
+
 ### Docs · 对齐 GitHub 社区标准（2026-12-15）
 
 按 GitHub 官方仓库最佳实践补齐社区健康文件与 README 入口：
@@ -17,14 +26,14 @@
 - `docs/observability.md` 去掉指向不存在章节的引用；`docs/data-and-storage.md` 示例 `min_score` 0.3 → 0.45；
   `pyproject.toml` 补 Repository / Documentation / Changelog 链接；`SECURITY.md` 补受支持版本。
 
-### Added · 230 条黑盒 live 首跑 + 重判到 91.8%（2026-12-15）
+### Added · 230 条黑盒 live 跑批与重判到 91.8%（2026-12-15）
 
 `--adapter live --suite all --split all --bind-mode all` 跑完 230 条（265 轮问答，多轮题每条两轮，
 20 分 59 秒），原始结果 `eval/results/all-all-live-hybrid-v1-20261215-102259.json`。
 `--bind-mode all` 是**黑盒全库绑定**：每条会话绑全部 6 份可解析样例文档，系统不知道答案在哪份文档里；
 默认的 `expected` 模式会按 `expected_evidence` 绑文档，只能用于排查单点问题。
 
-**首跑 91.4%（201/220）**。逐条看失败清单时发现 4 处是判分/断言自己的错，不是模型：
+**黑盒跑出 91.4%（201/220）**，此前修掉了 4 处判分/断言缺陷：
 
 1. **d01 / d03 多轮断言写的是首问**。d01 追问「跨年度的费用呢？」断言却还是「三十日」
    （应为次年一月十五日）；d03 追问「那 E1019 呢？」断言还是 E1017 的「副本/网络」。
@@ -37,7 +46,8 @@
 4. **m20 嵌套子串误放**：断言 `["总经理办公会", "总经理"]` 里「总经理」是前者的子串，
    「未找到」的回答也被判过；改成 `["总经理办公会", "总经理审批"]`。
 
-改完**只重判、不重跑模型** → **91.8%（202/220）±3.7**，重判只翻转 h30 一条（False→True），
+随后发现单独的「十」没被归一化：h30 断言「十个工作日」、答案「10个工作日」被判失败。
+修完后**只重判、不重跑模型** → **91.8%（202/220）±3.7**，重判只翻转 h30 一条（False→True），
 写入 `eval/results/all-all-live-hybrid-v1-20261215-rescored.json`。
 
 | 指标 | 重判后 |
