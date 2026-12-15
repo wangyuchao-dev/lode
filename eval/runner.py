@@ -121,6 +121,12 @@ def main() -> None:
     ap.add_argument("--variant", default="hybrid-v1", choices=["hybrid-v1", "vector-baseline"])
     ap.add_argument("--doc", default=None, help="live 模式下绑定的文档 hash")
     ap.add_argument(
+        "--bind-mode",
+        default="expected",
+        choices=["expected", "all"],
+        help="live 模式绑哪些文档：expected=按期望证据绑（定向基线）；all=绑全部（黑盒）",
+    )
+    ap.add_argument(
         "--split",
         default="dev",
         choices=list(SPLIT_CHOICES),
@@ -130,7 +136,9 @@ def main() -> None:
     args = ap.parse_args()
 
     adapter = (
-        MockAdapter(args.variant) if args.adapter == "mock" else LiveAdapter(document_hash=args.doc)
+        MockAdapter(args.variant)
+        if args.adapter == "mock"
+        else LiveAdapter(document_hash=args.doc, bind_mode=args.bind_mode)
     )
 
     cases: list[dict] = []
@@ -183,6 +191,7 @@ def main() -> None:
         "suite": args.suite,
         "split": args.split,
         "adapter": args.adapter,
+        "bind_mode": getattr(adapter, "bind_mode", "n/a"),
         # 这次跑有没有真的注入故障。报告据此决定 fault 那一行怎么解释：
         # 注入了才是「降级能力」，没注入只是一批普通问答。老结果文件没这个字段，
         # 一律按「没注入」读 —— 宁可低估，不要把「没测」写成「测过了」。

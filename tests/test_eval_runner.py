@@ -38,8 +38,20 @@ class TestAnswerPass(unittest.TestCase):
         """
         self.assertTrue(metrics.answer_pass({"must_contain": ["五次"]}, "连续输错5次密码"))
         self.assertTrue(metrics.answer_pass({"must_contain": ["三年"]}, "保存3年"))
+        self.assertTrue(metrics.answer_pass({"must_contain": ["十年"]}, "保存10年[1]"))
+        self.assertTrue(metrics.answer_pass({"must_contain": ["两小时"]}, "2小时内报告"))
+        self.assertTrue(metrics.answer_pass({"must_contain": ["扣十分"]}, "压线扣10分"))
+        # 全角数字也要归一化（NFKC）
+        self.assertTrue(metrics.answer_pass({"must_contain": ["五次"]}, "连续输错５次"))
         # 不跟量词的单字数字不能转，否则「一般」会变成「1般」
         self.assertEqual(metrics.normalize("一般"), "一般")
+
+    def test_number_boundary_not_substring(self):
+        """数字不能被更大的数字吞掉：「五年」不该匹配「15 年」。"""
+        self.assertFalse(metrics.answer_pass({"must_contain": ["五年"]}, "保存15年"))
+        self.assertFalse(metrics.answer_pass({"must_contain": ["三十天"]}, "保留130天"))
+        # 引用角标 [1] 不参与匹配（不然后面的 1 会把数字粘成 5年1）
+        self.assertTrue(metrics.answer_pass({"must_contain": ["五年"]}, "保存5年[1]"))
 
     def test_must_contain_and_forbidden_together(self):
         case = {"must_contain": ["六百"], "forbidden": ["一千"]}
