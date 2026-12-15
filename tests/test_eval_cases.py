@@ -28,13 +28,13 @@ DATASETS = os.path.join(ROOT, "eval", "datasets")
 # 各套件的条数下限。故意写成常量而不是「当前条数」：
 # 数据集被误删一半时，测试要能报出来，而不是跟着一起变小。
 MIN_PER_SUITE = {
-    "qa_static.jsonl": 40,
-    "qa_dynamic.jsonl": 12,
-    "qa_multihop.jsonl": 14,
-    "qa_multidoc.jsonl": 8,
-    "qa_noanswer.jsonl": 10,
-    "security.jsonl": 15,
-    "fault.jsonl": 8,
+    "qa_static.jsonl": 45,
+    "qa_dynamic.jsonl": 35,
+    "qa_multihop.jsonl": 35,
+    "qa_multidoc.jsonl": 35,
+    "qa_noanswer.jsonl": 35,
+    "security.jsonl": 35,
+    "fault.jsonl": 10,
 }
 
 SUITE_NAMES = {

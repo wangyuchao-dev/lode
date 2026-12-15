@@ -31,10 +31,11 @@ from metrics import summarize  # noqa: E402
 
 # 基线取自当前数据集的 mock 输出。改数据集要同步改这里 ——
 # 这是有意的：数据集变了，基线就该被重新确认一次，而不是自动跟着漂。
-# 用例数下限按 split 分开定。dev 是 92 条、holdout 33 条、全量 125 条 ——
+# 用例数下限按 split 分开定。2026-12-15 扩到 230 条后：dev 197、holdout 33、全量 230 ——
 # 用同一把尺子量不同分母的集合，改完切分就会把自己判红。
-MIN_CASES_BY_SPLIT = {"dev": 90, "holdout": 30, "all": 125}
-# 专项跑批（--suite static 这类）分母本来就小，用 125 去卡会永远红。
+# 新增的 105 条默认进 dev（见 splits.filter_cases），holdout 仍是原 33 条。
+MIN_CASES_BY_SPLIT = {"dev": 190, "holdout": 30, "all": 230}
+# 专项跑批（--suite static 这类）分母本来就小，用总量去卡会永远红。
 MIN_CASES_SINGLE_SUITE = 8
 MIN_TSR = 0.75
 MIN_GROUNDING = 0.50

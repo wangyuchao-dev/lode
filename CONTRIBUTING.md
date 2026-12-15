@@ -99,14 +99,14 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1    # 测试 + 覆盖
 
 ## 文档里的数字必须能指回一条命令
 
-这套文档里出现了不少数字（测试数、覆盖率、125 条评测的各维指标）。它们全部有个硬要求：
+这套文档里出现了不少数字（测试数、覆盖率、230 条评测的各维指标）。它们全部有个硬要求：
 **任何一个数字，都要能说出它是哪条命令、哪一天、什么配置跑出来的。** 做不到就删掉，不要写「大约」「接近」。
 
 | 数字 | 唯一来源 | 什么时候重算 |
 |---|---|---|
 | 测试数 / 覆盖率 | `pytest --cov`（与 CI 同一条命令） | 每次加删测试 |
 | 34 题命中率 | `python querying/eval_retrieval.py` | 改检索参数后 |
-| 125 条各维指标 | `python eval/runner.py --runs 1 --adapter live --split all` 后跑 `report.py` | 改检索 / 生成 / 提示词后 |
+| 230 条各维指标 | `python eval/runner.py --runs 1 --adapter live --split all` 后跑 `report.py` | 改检索 / 生成 / 提示词后 |
 | 指标区间 / 能否下结论 | 同上，`report.py` 第五节点由 `eval/stats.py` 生成 | 改变统计口径时（`tests/test_eval_stats.py` 要先过） |
 | dev / holdout 条数 | `python -m pytest tests/test_eval_splits.py -q` | 加删题目时（名单不跟着自动变） |
 | 门禁基线值 | `python eval/gate.py <最新结果>` 的实际输出 | 门禁规则或切分调整时 |
@@ -117,7 +117,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1    # 测试 + 覆盖
 另外三条约定：
 
 - mock 跑出来的数字**一律标注不可引用**，只用来证明链路有效；
-- 两套评测口径（34 题检索 A/B、125 条能力分层）不能混着写，前者只证明「某一步改动有效」，
+- 两套评测口径（34 题检索 A/B、230 条能力分层）不能混着写，前者只证明「某一步改动有效」，
   后者才是端到端效果 —— 混用是这类项目最常见的数字误用；
 - 报 TSR 必须带**分子分母**（`106/115`）而不是只给百分比。故障注入那 10 条单独报
   （`8/10`）、不进这个分母 —— 混进去会让「降级」和「答对」互相稀释，
