@@ -4,12 +4,12 @@
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![Tests](https://img.shields.io/badge/tests-276-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-75.1%25-brightgreen)
-![Eval](https://img.shields.io/badge/eval-125%20cases-blue)
+![Eval](https://img.shields.io/badge/eval-230%20cases-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 把几十页制度 PDF 变成「问一句话、答案带出处」的问答系统。
 
-**核心不是把文档塞进向量库，而是把检索做准**：意图先分流 → 双路召回 → 按名次融合 → 精排压噪 → 阈值兜底 → 预算装配 → 硬校验。每一步都要能回答「这一下带来多少收益」，所以配了两套评测：34 题隔离变量的检索 A/B，125 条七类能力的分层真跑。
+**核心不是把文档塞进向量库，而是把检索做准**：意图先分流 → 双路召回 → 按名次融合 → 精排压噪 → 阈值兜底 → 预算装配 → 硬校验。每一步都要能回答「这一下带来多少收益」，所以配了两套评测：34 题隔离变量的检索 A/B，230 条七类能力的分层真跑（2026-12-15 由 125 条扩充）。
 
 [![矿脉架构图：上传建库 + 双路召回 → RRF → 精排 → 阈值 → 预算装配 → 生成 → 硬校验](docs/archify/lode-architecture.png)](https://wangyuchao-dev.github.io/lode/archify/lode-architecture.html)
 
@@ -37,7 +37,7 @@
 
 ![对话界面](docs/images/ui-chat.png)
 
-它不是一个 RAG demo。276 个测试、125 条分层评测、四个 CI job、Prometheus 指标、OpenTelemetry 链路追踪、Docker 镜像，都是真的在跑：
+它不是一个 RAG demo。276 个测试、230 条分层评测、四个 CI job、Prometheus 指标、OpenTelemetry 链路追踪、Docker 镜像，都是真的在跑：
 
 ![调用链：一次建库、一次问答的每个环节耗时](docs/images/ui-trace.png)
 
@@ -47,7 +47,7 @@
 |---|---|
 | 能处理什么 | 制度、规范、手册类 PDF，含扫描件、带页眉页脚、7000 字长文档 |
 | 答不出来怎么办 | 精排分不够就返回「未找到」，**不调生成模型** |
-| 怎么证明有效 | 34 题 A/B 证明混合检索有用；125 条七维评测证明端到端能力与短板 |
+| 怎么证明有效 | 34 题 A/B 证明混合检索有用；230 条七维评测证明端到端能力与短板 |
 | 出问题怎么查 | 一次操作一条 trace，每个环节一个 span；`/api/search` 把「进上下文的」和「被阈值挡掉的」分开返回 |
 | 部署要注意什么 | 四个开关必改，见 [部署与运维](docs/deployment.md) |
 
@@ -58,9 +58,9 @@
 | 口径 | 规模 | 回答什么问题 | 生成方式 |
 |---|---|---|---|
 | 检索 A/B | 34 题（21 精确编号 + 13 语义） | 混合检索**比纯向量好在哪** | `querying/eval_retrieval.py` |
-| 能力分层 | 125 条 × 7 类 | 端到端**到底行不行、弱在哪一类** | `eval/runner.py --adapter live` |
+| 能力分层 | 230 条 × 7 类 | 端到端**到底行不行、弱在哪一类** | `eval/runner.py --adapter live` |
 
-34 题只测「召回首条是否命中期望关键词」，是为了隔离变量做对照；125 条才测完整问答（生成、拒答、多轮、安全、故障）。**拿 34 题的命中率当系统准确率是错的**，两者分母都不是一回事。
+34 题只测「召回首条是否命中期望关键词」，是为了隔离变量做对照；230 条才测完整问答（生成、拒答、多轮、安全、故障）。**拿 34 题的命中率当系统准确率是错的**，两者分母都不是一回事。
 
 ### 检索 A/B：34 题
 
@@ -72,6 +72,9 @@
 | 典型问答耗时 | 7 s | **2.3 s** | 规则快判意图省一次模型调用 + 无指代词时跳过改写 |
 
 ### 端到端：125 条真实评测
+
+> 评测集 2026-12-15 已从 125 条扩到 **230 条**（多轮/多跳/多文档/无答案/安全各补到 35 条，见「七维评测」）。
+> 下面这张表是 **125 条版**的实测，新增的 105 条还没 live 跑；230 条版的数字等跑完再更新。
 
 2026-12-03 采集、12-09 重判（只改判定函数，没重跑模型），`--adapter live`，`hybrid-v1`，
 7 份样例语料已入库，每条跑 1 次：
@@ -122,7 +125,7 @@
 - 口径与实现见 `eval/stats.py`（Wilson 区间 / 逐题配对差 / McNemar 精确检验），
   单测在 `tests/test_eval_stats.py`。报告里每个 TSR 都带分子分母和 ±值，不单给一个百分比。
 
-所以对外报数字时，写法是「125 条集、按 115 条可判口径 92.2% ±5.0」，不是任何一个不带分母的百分比。
+所以对外报数字时，写法是「125 条版、按 115 条可判口径 92.2% ±5.0」，不是任何一个不带分母的百分比。
 这套口径是怎么定下来的、哪三个「提升」被它判成了噪声，写在[《我的评测告诉我：别太相信我的评测》](https://juejin.cn/post/7716866621315563554)里。
 
 单元测试 **276 个**，`pytest` **不联网、不花钱、不依赖数据库**，约 7 秒跑完（带覆盖率统计约 15 秒），覆盖率 **75.1%**（CI 门槛 65%）。
@@ -176,7 +179,7 @@ core/         errors（五类错误 + 重试策略）· context_budget（上下�
               tasks（异步建库任务）· config_check（生产配置自检）
 tools/        registry（function calling 注册表）· mcp_adapter（MCP 描述互转）
 skills/       registry（懒加载）· fault-code-lookup/SKILL.md（示例技能）
-eval/         七维评测框架（125 条 / 7 类，92 dev + 33 holdout，含统计区间，见下方「评测」）
+eval/         七维评测框架（230 条 / 7 类，197 dev + 33 holdout，含统计区间，见下方「评测」）
 api/          main（装配）· deps（懒加载）· middleware（请求 ID）· ratelimit · security（鉴权）
               routes/ops（health / ready / version）· chat · documents · tasks · debug（/api/traces）
 tests/        18 个文件 276 例：core / wiring / agent_infra / data_pipeline / ingestion / chunks
@@ -299,27 +302,28 @@ curl -X POST -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/j
 - **检索 A/B（34 题）**：`querying/eval_retrieval.py` 读 34 题（21 道精确编号类 + 13 道语义类），
   覆盖 4 份文档 42 个片段，判定「召回首条是否包含期望关键词」，输出按题型分组的命中率。
   它只测召回，不调生成 —— 用来隔离「混合检索到底有没有用」这一个变量。
-- **能力分层（125 条）**：`eval/` 的七维框架，测完整问答，见下一节。
+- **能力分层（230 条）**：`eval/` 的七维框架，测完整问答，见下一节。
 
 > 只看总数会骗人：编号类从 5/8 到 8/8 是结构性改善，语义类持平说明混合检索解决的不是语义泛化问题。
 
 ### 七维评测
 
 不报单一「准确率」，而是拆七维：**结果 / 检索 / 证据 / 过程 / 稳定性 / 成本 / 安全**。
-用例 **125 条 / 7 类**（静态 45 / 多轮 14 / 多跳 16 / 多文档 10 / 无答案 12 / 安全 18 / 故障 10），
-可离线跑、不花钱。其中 **92 条用于调参，33 条 holdout 锁起来只做终评**（分层留出，每类至少 3 条）。
+用例 **230 条 / 7 类**（静态 45 / 多轮 35 / 多跳 35 / 多文档 35 / 无答案 35 / 安全 35 / 故障 10），
+可离线跑、不花钱。2026-12-15 从 125 条扩到 230 条：新增 105 条补多轮/多跳/多文档/无答案/安全，让这五类每一类的 Wilson 半宽从 ±12~19 收到约 ±10。
+其中 **197 条用于调参（含新增 105 条），33 条 holdout 锁起来只做终评**（沿用 12-09 的名单，分层留出，每类至少 3 条）。
 
 ```bash
 python eval/verify_cases.py                                                     # 先校验：每条证据都能在原文找到
 python eval/runner.py --suite all --runs 1 --adapter mock --variant hybrid-v1    # 验证链路（CI 跑这个，默认 dev）
-python eval/runner.py --suite all --runs 1 --adapter live                        # 真跑（默认 dev 92 条）
-python eval/runner.py --suite all --adapter live --split all                     # 出总账（125 条，写简历用这个）
+python eval/runner.py --suite all --runs 1 --adapter live                        # 真跑（默认 dev 197 条）
+python eval/runner.py --suite all --adapter live --split all                     # 出总账（230 条，写简历用这个）
 python eval/runner.py --suite all --adapter live --split holdout                 # 终评（33 条，只跑一次）
 python eval/gate.py "$(ls -t eval/results/*.json | head -1)"                     # 门禁
 python eval/report.py eval/results/a.json eval/results/b.json > report.md        # 版本对比（带区间与 p 值）
 ```
 
-每个数字都带区间：总分 **92.2% ±5.0**（115 条），分层最宽到 **±19.3**（多文档 10 条）。
+每个数字都带区间：125 条版总分 **92.2% ±5.0**（115 条），分层最宽到 **±19.3**（多文档 10 条，扩到 35 条后约 ±10）。
 口径见 `eval/stats.py`；holdout 名单见 `eval/splits.py`；理由见
 [eval/README.md](eval/README.md) 的「每个数字都带区间」与「33 条锁起来」两节。
 
@@ -445,7 +449,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1
 - **现在最弱的是多跳 87.5%**：16 条、区间 64%~97%，答案要跨两处以上拼接时单轮检索容易只捞到一半。
   想证明这一类改好了，得先把这一类扩到 40 条以上
 - **多轮改写多一次模型调用**：p95 从 14.7s 涨到 33s，这是「准一点」换「慢一点」的显式取舍
-- 125 条出题自 7 份样例语料，换语料必须重跑；绝对值看趋势，别当行业基准。
+- 230 条出题自 7 份样例语料，换语料必须重跑；绝对值看趋势，别当行业基准。
   33 条 holdout 是 2026-12-09 才锁的，之前的调参也打开过 —— 它是前瞻隔离，别声称「测试集从没碰过」
 - 34 题的 A/B 只测召回，且样本量小 —— 它回答「混合检索有没有用」，不回答「系统准不准」
 - 单机 SQLite，没有并发压测；多 worker 下会话绑定仍在进程内存里（代码注释里写明了）
