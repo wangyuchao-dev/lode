@@ -46,7 +46,7 @@
 - `eval/gate.py`：修复 fault 专项跑批（dev 7 条 / holdout 3 条）被通用下限 8 误判的问题。
 - `.github/workflows/release.yml`：删除无 tag 约束的 `workflow_dispatch`，权限收敛为 `contents: read` + job 级 `packages: write`，补 concurrency。
 - README/CONTRIBUTING：补 `--bind-mode all` 复现命令；修正 p50/p95「265 轮」为实际的 230 条末轮记录；分支保护说明改成 GitHub 实际显示名与现状。
-- ISSUE_TEMPLATE 部署入口改指 SUPPORT；SECURITY 去掉不存在的邮箱；CoC 明确私密举报通道；CITATION `date-released` 对齐已发布的 v1.13.0（2026-12-09）。
+- ISSUE_TEMPLATE 部署入口改指 SUPPORT；SECURITY 去掉不存在的邮箱；CoC 明确私密举报通道；CITATION 的 `date-released` 先在上一轮对齐 v1.13.0，随后随 v1.14.0 更新为 2026-12-15。
 - `docs/data-and-storage.md`：缓存示例 `min_score` 0.45、检索耗时口径校准。
 
 ### Docs · 对齐 GitHub 社区标准（2026-12-15）

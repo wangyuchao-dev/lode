@@ -292,8 +292,9 @@ class LiveAdapter:
     懒加载：只有 first ask 时才 import 项目模块 —— 这样没装 langchain 也能跑 mock。
     每个 case 用独立 session，动态用例的多轮在同一 session 内完成。
 
-    文档绑定有两种模式：显式传 document_hash 时全部绑这一份（单文档实验用）；
-    不传时按用例 expected_evidence 里的文档名逐条绑定（全量评测必须走这条）。
+    文档绑定有三种模式：显式传 document_hash 时全部绑这一份（单文档实验用）；
+    不传时默认按 expected_evidence 逐条绑（定向基线，排查单点用）；
+    bind_mode="all" 时绑全部已入库文档（黑盒全库评测用，系统不知道答案在哪份）。
 
     **会注入故障**（2026-12-14 起）：`fault` 套件按 `case["fault"]` 在调用链上
     打 patch —— 500/超时让生成器抛异常、慢响应加延迟、空证据让检索返回空、
