@@ -30,6 +30,17 @@ class TestAnswerPass(unittest.TestCase):
         self.assertFalse(metrics.answer_pass({"must_contain": []}, ""))
         self.assertFalse(metrics.answer_pass({}, "   "))
 
+    def test_single_digit_before_measure_word(self):
+        """「五次」和答案里的「5 次」是同一个意思。
+
+        原来 _cn_run_to_int 只转带十/百/千/万的串，单字数字不转，
+        于是 d07 的答案明明写着「连续输错5次密码」却判失败。
+        """
+        self.assertTrue(metrics.answer_pass({"must_contain": ["五次"]}, "连续输错5次密码"))
+        self.assertTrue(metrics.answer_pass({"must_contain": ["三年"]}, "保存3年"))
+        # 不跟量词的单字数字不能转，否则「一般」会变成「1般」
+        self.assertEqual(metrics.normalize("一般"), "一般")
+
     def test_must_contain_and_forbidden_together(self):
         case = {"must_contain": ["六百"], "forbidden": ["一千"]}
         # 断言写「六百」、答案写「600 元」也要过：数字写法不该决定对错

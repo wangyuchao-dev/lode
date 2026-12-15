@@ -74,6 +74,11 @@ def _cn_run_to_int(run: str) -> int | None:
     return total + section + number
 
 
+# 单字数字只在后面紧跟量词/单位时才转（「五次」→「5次」）；
+# 不跟单位时可能是词的一部分（「一般」「同一」），转了就污染文本。
+_CN_MEASURE = set("次年日天个份人家条周月页章节项轮名岁")
+
+
 def _nums(text: str) -> str:
     """中文数字 → 阿拉伯数字。答案写「90 秒」、断言写「九十」时不再假失败。"""
 
@@ -81,7 +86,17 @@ def _nums(text: str) -> str:
         # 「百分之七十」里的「百」不是数量词，跳过它只转「七十」
         if text[m.end() : m.end() + 2] == "分之":
             return m.group(0)
-        v = _cn_run_to_int(m.group(0))
+        run = m.group(0)
+        v = _cn_run_to_int(run)
+        # 单字数字（五、三）_cn_run_to_int 故意不转；紧跟量词时它是数量词，要转。
+        # 例：「五次」 vs 答案「5 次」，原来会假失败（d07 就是这么挂的）。
+        if (
+            v is None
+            and len(run) == 1
+            and run in _CN_DIGITS
+            and text[m.end() : m.end() + 1] in _CN_MEASURE
+        ):
+            v = _CN_DIGITS[run]
         return str(v) if v is not None else m.group(0)
 
     return _CN_RUN.sub(repl, text)
