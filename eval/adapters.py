@@ -470,7 +470,7 @@ class LiveAdapter:
 
         # token 粗估：中文按 1.6 字/token 折算，仅用于比较版本间相对变化
         tokens = int((len(question) + len(out.get("answer", ""))) / 1.6)
-        return _base_record(
+        rec = _base_record(
             case,
             out.get("answer", ""),
             ev_texts,
@@ -480,3 +480,7 @@ class LiveAdapter:
             [{"step": "chat", "status": "ok" if not error else "error"}],
             error,
         )
+        # 多轮用例的记录对应的是最后一轮问答，question 也要写实际被问的那一轮，
+        # 否则失败清单会出现「题面是首问、答案是追问」的错位（如 d03/d14）。
+        rec["question"] = question
+        return rec

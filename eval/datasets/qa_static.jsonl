@@ -3,7 +3,7 @@
 {"id": "s03", "suite": "static", "question": "涉及客户信息的文档应该定为什么密级？", "expected_evidence": ["企业知识库文档管理规范#1"], "k_range": [3, 5], "must_contain": ["受限级"], "evidence_text": "涉及客户信息、财务数据、未公开的经营指标的文档，一律定为受限级。"}
 {"id": "s04", "suite": "static", "question": "文件名里禁止出现哪些字符？", "expected_evidence": ["企业知识库文档管理规范#1"], "k_range": [3, 5], "must_contain": ["反斜杠", "冒号", "星号"], "evidence_text": "文件名不得包含下列字符：反斜杠、正斜杠、冒号、星号、问号、双引号、尖括号与竖线。"}
 {"id": "s05", "suite": "static", "question": "文件名长度限制在多少个字符以内？", "expected_evidence": ["企业知识库文档管理规范#1"], "k_range": [3, 5], "must_contain": ["六十"], "evidence_text": "文件名长度控制在六十个字符以内。"}
-{"id": "s06", "suite": "static", "question": "文档版本号在什么情况下升主版本，什么情况下升次版本？", "expected_evidence": ["企业知识库文档管理规范#1"], "k_range": [3, 5], "must_contain": ["主版本", "次版本"], "evidence_text": "结构调整、核心结论变化时升主版本；文字修订、补充说明时升次版本。"}
+{"id": "s06", "suite": "static", "question": "文档版本号在什么情况下升主版本，什么情况下升次版本？", "expected_evidence": ["企业知识库文档管理规范#1"], "k_range": [3, 5], "must_contain": ["结构调整", "文字修订"], "evidence_text": "结构调整、核心结论变化时升主版本；文字修订、补充说明时升次版本。"}
 {"id": "s07", "suite": "static", "question": "历史版本至少要保留多久？", "expected_evidence": ["企业知识库文档管理规范#1"], "k_range": [3, 5], "must_contain": ["两年"], "evidence_text": "历史版本不得直接删除，须保留在版本历史中至少两年。"}
 {"id": "s08", "suite": "static", "question": "受限级文档的审计日志要保留多久？", "expected_evidence": ["企业知识库文档管理规范#2"], "k_range": [3, 5], "must_contain": ["三年"], "evidence_text": "审计日志保留期限不少于三年。"}
 {"id": "s09", "suite": "static", "question": "发现异常访问后，信息安全岗应在多久内介入核查？", "expected_evidence": ["企业知识库文档管理规范#2"], "k_range": [3, 5], "must_contain": ["两个工作日"], "evidence_text": "发现异常访问的，信息安全岗应在两个工作日内介入核查。"}

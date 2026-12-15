@@ -6,8 +6,8 @@ authors:
   - family-names: 王
     given-names: 玉超
     alias: wangyuchao-dev
-version: 1.13.0
-date-released: 2026-12-09
+version: 1.14.0
+date-released: 2026-12-15
 license: MIT
 repository-code: "https://github.com/wangyuchao-dev/lode"
 url: "https://wangyuchao-dev.github.io/lode/"
