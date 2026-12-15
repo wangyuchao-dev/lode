@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [develop, test, main]
@@ -113,7 +116,7 @@ jobs:
       # 它验的不是「效果好不好」，而是「评测链路还能不能分辨好坏」——
       # 判定函数写错、数据集被删、适配器退化成永远答对，这里都会红。
       # 只跑 dev：holdout 33 条留作终评，每次提交都跑等于每天看答案。
-      - name: 跑评测（mock，dev 92 条）
+      - name: 跑评测（mock，dev 197 条）
         run: python eval/runner.py --suite all --split dev --adapter mock --out eval-out
 
       - name: 门禁（断言链路有效）

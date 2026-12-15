@@ -15,6 +15,8 @@
 
 > 点图进在线交互版：拖拽画布、点节点看上下游、按 `/` 搜节点、按 `F` 进演示模式，右上角可导出 SVG / PNG。
 > 图不是手绘的，是从 [lode-architecture.json](docs/archify/lode-architecture.json) 这份结构化描述渲染出来的。
+>
+> 在线文档与交互式架构图：<https://wangyuchao-dev.github.io/lode/> · 变更记录：[CHANGELOG.md](CHANGELOG.md)
 
 ## 目录
 
@@ -30,6 +32,8 @@
 - [上生产](#上生产)
 - [已知边界](#已知边界)
 - [文档地图](#文档地图)
+- [参与](#参与)
+- [许可](#许可)
 
 ## 这是什么
 
@@ -132,6 +136,10 @@
 ## 快速开始
 
 ```powershell
+# 0. 获取代码
+git clone https://github.com/wangyuchao-dev/lode.git
+cd lode
+
 # 1. 环境
 uv venv --python 3.12 .venv
 uv pip install --python .venv\Scripts\python.exe -r requirements-dev.txt
@@ -155,7 +163,8 @@ docker pull ghcr.io/wangyuchao-dev/lode:1.13.0
 传一份 PDF 到 `uploads/`（或走 `POST /api/documents` 上传），系统会切分、向量化、写入 `indexing/chroma_db/`。
 首次没有向量库也能起服务：`/api/health` 只看进程活着，`/api/ready` 会逐项告诉你缺什么（密钥 / 向量库 / 运行目录）。
 
-> 仓库自带 7 份样例语料在 `samples/`（见 `samples/README.md`），上传其中任意一份即可复现。
+> 仓库自带 7 份样例语料在 `samples/`（见 [samples/README.md](samples/README.md)）：6 份可解析文档 + 1 份扫描件拒收样例。
+> 上传 `01`–`04` / `06` / `07` 任意一份即可复现；`05` 用于验证「扫描件无文字层」被拒收（返回 400）。
 > 向量库不随仓库提供（体积大、可重建），首次入库会自动生成。
 
 想先看链路长什么样：起服务 → 上传一份样例 → 在对话页问一句 → 打开 `/trace.html`，
@@ -434,7 +443,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1
 
 | 主题 | 结论 | 细节 |
 |---|---|---|
-| 扩容 | 框架不是瓶颈，模型调用才是。轻接口单实例 1000 QPS，问答单实例约 23 QPS（短问句单轮；评测里含改写的 p50 是 6.1 s） | [扩容路径](docs/deployment.md#6-扩容路径) |
+| 扩容 | 框架不是瓶颈，模型调用才是。轻接口单实例 1000 QPS，问答单实例约 23 QPS（短问句单轮；230 条评测里含改写的 p50 是 4.3 s） | [扩容路径](docs/deployment.md#6-扩容路径) |
 | 建库 | 大文档必须走 `?async=true`，同步会在网关 60 秒超时后返回 504，而库其实建好了 | [建库走异步](docs/deployment.md#8-建库走异步大文档必开) |
 | 观测 | `/metrics` 看整体，`llm_trace` 看模型花费，trace 看单次调用慢在哪 | [链路追踪](docs/deployment.md#11-链路追踪一次上传一次问答都能拆到每一段) |
 
@@ -464,14 +473,23 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1
 | [docs/observability.md](docs/observability.md) | 三种观测手段怎么分工、span 树长什么样、OpenInference 字段怎么映射、隐私边界 |
 | [docs/data-and-storage.md](docs/data-and-storage.md) | 四个判断：要不要加 Redis、要不要换 Milvus、要不要做后置覆盖、要不要单独清洗（含 68 万字压测数据） |
 | [eval/README.md](eval/README.md) | 评测框架怎么跑、用例怎么写 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 分支模型、提交规范、本地检查与发布流程 |
+| [SECURITY.md](SECURITY.md) | 漏洞报告入口（私密）、密钥与依赖安全边界 |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | 社区行为准则（Contributor Covenant 2.1） |
+| [CHANGELOG.md](CHANGELOG.md) | 每个版本改了什么、数字怎么变 |
+| [samples/README.md](samples/README.md) | 7 份样例语料各自验证什么、怎么重新生成 |
 
 ## 参与
 
+- **维护者**：王玉超（[@wangyuchao-dev](https://github.com/wangyuchao-dev)）
+- 遇到问题先看 [SUPPORT.md](SUPPORT.md)：安装/部署、评测、Bug、安全各有入口
 - 发现 bug 或有改进想法：提 [Issue](https://github.com/wangyuchao-dev/lode/issues)，模板会问你要复现步骤
-- 改代码：看 [CONTRIBUTING.md](CONTRIBUTING.md)，分支模型、提交规范、检查命令都在里面
+- 改代码：看 [CONTRIBUTING.md](CONTRIBUTING.md)，分支模型、提交规范、检查命令都在里面；提交 PR 即表示同意遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
 - 安全问题：按 [SECURITY.md](SECURITY.md) 私下报告，不要开公开 issue
 
 ## 许可
 
 [MIT](LICENSE)。样例语料是虚构的制度文档，不含真实企业数据。
+
+引用信息见 [CITATION.cff](CITATION.cff)，GitHub 仓库页的「Cite this repository」会直接读取它。
 

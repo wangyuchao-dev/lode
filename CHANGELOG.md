@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+### Docs · 对齐 GitHub 社区标准（2026-12-15）
+
+按 GitHub 官方仓库最佳实践补齐社区健康文件与 README 入口：
+
+- 新增 `CODE_OF_CONDUCT.md`（Contributor Covenant 2.1）、`CITATION.cff`（GitHub「Cite this repository」）、
+  `SUPPORT.md`（问题分流与维护者）；社区健康度检查升到 100%（含已有 README / LICENSE / CONTRIBUTING / SECURITY / Issue 与 PR 模板）。
+- README 补 `git clone`、维护者、帮助入口、文档地图（CONTRIBUTING / SECURITY / CODE_OF_CONDUCT / CHANGELOG / samples）；
+  修正 6.1 s → 4.3 s、样例语料「7 份任意上传」→「6 份可解析 + 1 份扫描件拒收」的表述。
+- CI 增加最小权限 `permissions: contents: read`，修正步骤名 `dev 92 条` → `dev 197 条`。
+- `docs/observability.md` 去掉指向不存在章节的引用；`docs/data-and-storage.md` 示例 `min_score` 0.3 → 0.45；
+  `pyproject.toml` 补 Repository / Documentation / Changelog 链接；`SECURITY.md` 补受支持版本。
+
 ### Added · 230 条黑盒 live 首跑 + 重判到 91.8%（2026-12-15）
 
 `--adapter live --suite all --split all --bind-mode all` 跑完 230 条（265 轮问答，多轮题每条两轮，

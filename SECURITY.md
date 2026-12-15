@@ -1,5 +1,9 @@
 # 安全策略
 
+## 受支持版本
+
+仅最新次版本（当前 `1.13.x`）接收安全修复；更早版本请先升级到最新版本再复现问题。
+
 ## 报告漏洞
 
 不要开公开 issue。用 GitHub 的 [Private vulnerability reporting](https://github.com/wangyuchao-dev/lode/security/advisories/new)

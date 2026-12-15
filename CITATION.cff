@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "如果引用本项目，请使用以下信息。"
+title: "矿脉（lode）：面向企业文档的可溯源问答系统"
+type: software
+authors:
+  - family-names: 王
+    given-names: 玉超
+    alias: wangyuchao-dev
+version: 1.13.0
+date-released: 2026-12-15
+license: MIT
+repository-code: "https://github.com/wangyuchao-dev/lode"
+url: "https://wangyuchao-dev.github.io/lode/"
+abstract: "矿脉（lode）是一个企业知识库问答系统：上传制度 PDF，用自然语言提问，答案带原文页码与引用角标；包含混合检索、精排、阈值降级、后置校验，以及 230 条黑盒分层评测与统计区间。"
+keywords:
+  - RAG
+  - 企业知识库
+  - 混合检索
+  - 评测
+  - FastAPI

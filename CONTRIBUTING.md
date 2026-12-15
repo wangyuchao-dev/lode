@@ -3,6 +3,8 @@
 本项目按「**开发 → 测试 → 生产**」三段推进，分支与流水线一一对应。
 一个人开发也照这个走 —— 目的不是流程本身，而是**任何一次上线都能回答「这个版本在 test 上验过吗」**。
 
+参与本项目即表示同意遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)；安全问题按 [SECURITY.md](SECURITY.md) 私密报告。
+
 ## 分支模型
 
 ```
@@ -28,7 +30,7 @@ hotfix/xxx ───┘         (CI)     (CI)    (CI + 打 tag 出镜像)
 `main` 与 `test` 都应开启：
 
 - Require a pull request before merging（禁止直推）
-- Require status checks to pass（勾选 CI 的 `quality` / `test` / `eval`）
+- Require status checks to pass（勾选 CI 的全部四个检查：`quality` / `test` / `eval` / `docker`）
 - Require branches to be up to date before merging
 - Do not allow bypassing the above settings
 

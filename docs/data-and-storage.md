@@ -26,7 +26,7 @@
 
 ```python
 cache = build_cache(settings.redis_url)  # 连不上自动降级，不会起不来
-key = cache.build_key("retr", question, corpus_fp=fp, params={"k": 5, "min_score": 0.3})
+key = cache.build_key("retr", question, corpus_fp=fp, params={"k": 5, "min_score": 0.45})
 items, hit = cache.get_or_set(key, lambda: retriever.search(question))
 ```
 
