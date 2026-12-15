@@ -36,8 +36,11 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/wangyuchao-dev/lode"
+Homepage = "https://wangyuchao-dev.github.io/lode/"
+Repository = "https://github.com/wangyuchao-dev/lode"
+Documentation = "https://wangyuchao-dev.github.io/lode/"
 Issues = "https://github.com/wangyuchao-dev/lode/issues"
+Changelog = "https://github.com/wangyuchao-dev/lode/blob/main/CHANGELOG.md"
 
 # ---------------- 代码质量 ----------------
 [tool.ruff]

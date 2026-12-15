@@ -3,7 +3,7 @@
 > 这份文档回答：**线上说不清哪里慢、哪里断的时候，先看什么、在哪看。**
 
 代码在 `core/tracing.py`（埋点）、`api/routes/debug.py`（读接口）、`web/trace.html`（页面）。
-跑法与开关见 README「上生产」第 11 节。
+跑法与开关见 [docs/deployment.md](deployment.md#11-链路追踪一次上传一次问答都能拆到每一段)。
 
 ## 一、先分清三种手段
 
