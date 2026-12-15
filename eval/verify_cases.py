@@ -8,6 +8,7 @@
 
     所以规则改成硬性的：每条 evidence_text 必须是对应文档对应页的**连续片段**
     （比对的是清洗后的文本，与检索看到的完全一致）。找不到就报错，标出该页实际内容。
+    同时检查 must_contain 的断言词不能出现在题面里 —— 否则复述问句就能骗过判分。
     宁可少几条题，不留编的。
 
 用法：
@@ -94,6 +95,14 @@ def verify(fix_page: bool = False) -> int:
                     continue
                 c = json.loads(line)
                 total += 1
+                # 断言词不能出现在题面里：否则模型复述问句就能骗过关键词判定。
+                q_norm = norm(c.get("question", "") + " " + " ".join(c.get("follow_ups", [])))
+                for key in c.get("must_contain") or []:
+                    alternatives = key if isinstance(key, (list, tuple)) else [key]
+                    for alt in alternatives:
+                        alt_norm = norm(str(alt))
+                        if alt_norm and alt_norm in q_norm:
+                            problems.append(f"{c['id']}: 断言词 {alt!r} 出现在题面里")
                 # 多文档题的证据跨两份文档，一段原文对不上两条 ref：
                 # 优先用 evidence_texts（与 expected_evidence 一一对应），没有则退回单条。
                 texts = c.get("evidence_texts") or []

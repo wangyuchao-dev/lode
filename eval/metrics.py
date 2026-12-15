@@ -242,17 +242,27 @@ def grounding(answer: str, evidence: Sequence[str], threshold: float = 0.5) -> f
     """答案句子中有多少比例能被证据支撑（token 重叠 ≥ threshold）。
 
     口径说明：
-      · 先按句切，长度 < 6 的句子（「好的」「是的」）不计入分母；
+      · 先按句切，长度 < 4 的句子（「好的」「是的」）不计入分母；
+        「不少于三年」这类 5 字短答要计入，不能因为短就当成 0；
+      · 比较前两边都先 normalize（去 Markdown/标点、中文数字归一化），
+        否则「600元」对「六百元」会永远算不重叠；
       · 每句与**全部证据拼接**比一次重叠，而不是逐条比 —— 一句话可能用到两段材料；
       · 这是「可复核性」的下界，不是语义蕴含判定，真实项目应叠加人工抽检。
     """
     if not evidence:
         return 0.0
-    pool = " ".join(evidence)
-    sents = [s.strip() for s in _SENT.findall(answer or "") if len(normalize(s)) >= 6]
+    pool_raw = " ".join(evidence)
+    pool_norm = normalize(pool_raw)
+    sents = [s.strip() for s in _SENT.findall(answer or "") if len(normalize(s)) >= 4]
     if not sents:
         return 0.0
-    hit = sum(1 for s in sents if overlap(s, pool) >= threshold)
+    hit = 0
+    for s in sents:
+        # 原样比一次保留中文数字的 bigram 重叠；归一化再比一次处理
+        # 「600元」vs「六百元」、Markdown 加粗等写法差异。取两者较高值。
+        score = max(overlap(s, pool_raw), overlap(normalize(s), pool_norm))
+        if score >= threshold:
+            hit += 1
     return hit / len(sents)
 
 
