@@ -12,12 +12,16 @@ from __future__ import annotations
 import hashlib
 import re
 import statistics
+import unicodedata
 from collections.abc import Sequence
 from typing import Any
 
 # ---------- 文本归一化 ----------
 
 _PUNCT = re.compile(r"[\s，。；：、！？,.;:!?（）()\[\]【】\"'“”‘’—\-…·]+")
+# 答案里的引用角标 [1][2] 先去掉再归一化，否则「5 年[1]」归一化后变成「5年1」，
+# 会被数字边界检查误当成「5 年 1 个月」这类粘在一起的数。
+_CITATION = re.compile(r"\[\d+\]")
 
 
 def _contains(answer: str, key) -> bool:
@@ -26,10 +30,26 @@ def _contains(answer: str, key) -> bool:
     key 是字符串 → 出现即命中；
     key 是列表     → 任一出现即命中。用于中文数字与阿拉伯数字混写
                      （断言写 "五次"，模型可能答 "5 次"）。
+
+    带数字的关键词要求数字不被更大数字吞掉：「五年」不能命中「15 年」，
+    「三十天」不能命中「130 天」。其余字符按子串命中。
     """
     if isinstance(key, (list, tuple)):
         return any(_contains(answer, k) for k in key)
-    return normalize(str(key)) in answer
+    tok = normalize(str(key))
+    if not tok:
+        return False
+    start = 0
+    while True:
+        i = answer.find(tok, start)
+        if i < 0:
+            return False
+        prev = answer[i - 1] if i > 0 else ""
+        nxt = answer[i + len(tok)] if i + len(tok) < len(answer) else ""
+        glued = (tok[0].isdigit() and prev.isdigit()) or (tok[-1].isdigit() and nxt.isdigit())
+        if not glued:
+            return True
+        start = i + 1
 
 
 _CN_DIGITS = {
@@ -76,7 +96,7 @@ def _cn_run_to_int(run: str) -> int | None:
 
 # 单字数字只在后面紧跟量词/单位时才转（「五次」→「5次」）；
 # 不跟单位时可能是词的一部分（「一般」「同一」），转了就污染文本。
-_CN_MEASURE = set("次年日天个份人家条周月页章节项轮名岁")
+_CN_MEASURE = set("次年日天个份人家条周月页章节项轮名岁级档秒分小")
 
 
 def _nums(text: str) -> str:
@@ -87,8 +107,11 @@ def _nums(text: str) -> str:
         if text[m.end() : m.end() + 2] == "分之":
             return m.group(0)
         run = m.group(0)
+        # 单独的「十」是 10（_cn_run_to_int 要求长度 >=2，漏了它）
+        if run == "十":
+            return "10"
         v = _cn_run_to_int(run)
-        # 单字数字（五、三）_cn_run_to_int 故意不转；紧跟量词时它是数量词，要转。
+        # 单字数字（五、两）_cn_run_to_int 故意不转；紧跟量词时它是数量词，要转。
         # 例：「五次」 vs 答案「5 次」，原来会假失败（d07 就是这么挂的）。
         if (
             v is None
@@ -103,8 +126,10 @@ def _nums(text: str) -> str:
 
 
 def normalize(text: str) -> str:
-    # 先去标点再转数字：「百分之七十」里的「七十」要能被识别成独立数字串
-    return _nums(_PUNCT.sub("", (text or "").lower()))
+    # 先 NFKC（全角 ５ → 5）、去引用角标、去标点，再转数字
+    t = unicodedata.normalize("NFKC", (text or "").lower())
+    t = _CITATION.sub("", t)
+    return _nums(_PUNCT.sub("", t))
 
 
 def tokens(text: str) -> set:

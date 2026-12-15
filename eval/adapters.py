@@ -305,9 +305,12 @@ class LiveAdapter:
     # 慢响应的注入延迟。3 秒足够让 p95 明显变差，又不至于把评测拖到几分钟。
     slow_seconds = 3.0
 
-    def __init__(self, document_hash: str | None = None) -> None:
+    def __init__(self, document_hash: str | None = None, bind_mode: str = "expected") -> None:
         self._agent = None
         self._doc = document_hash
+        # expected：按 expected_evidence 绑涉及文档（定向基线，历史上跑的就是这个）
+        # all     ：每条都绑全部已入库文档（黑盒，系统不知道答案在哪份文档里）
+        self.bind_mode = bind_mode
 
     def _ensure(self):
         if self._agent is None:
@@ -327,6 +330,11 @@ class LiveAdapter:
         if self._doc:
             agent.bind_document(session, self._doc)
             return [self._doc]
+        if self.bind_mode == "all":
+            bound = [h for h in doc_index().values() if h in indexed_hashes()]
+            for h in bound:
+                agent.bind_document(session, h)
+            return bound
         names = []
         for ev in case.get("expected_evidence") or []:
             name = str(ev).split("#")[0].strip()

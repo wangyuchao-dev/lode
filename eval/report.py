@@ -173,7 +173,9 @@ def main() -> None:
             )
     out.append(
         f"\n- 用例：{base['cases']} 条 × {base['runs_per_case']} 次"
-        f"（suite={base['suite']}，split={split}）\n- 生成时间：{os.path.basename(paths[0])}\n"
+        f"（suite={base['suite']}，split={split}）\n- 绑定方式："
+        f"{'黑盒全库（bind_mode=all，每条会话绑全部可解析样例文档）' if base.get('bind_mode') == 'all' else '定向绑定（bind_mode=expected）'}"
+        f"\n- 生成时间：{os.path.basename(paths[0])}\n"
         f"- 提示词指纹：`{(base.get('prompt_version') or {}).get('sha256', '未记录')}`"
         "（config/prompts.py 的内容哈希；指纹变了就说明换了提示词）\n"
     )
@@ -492,10 +494,13 @@ def main() -> None:
     # ---------- 六、局限与下一步 ----------
     review = len([r for r in first_records(base) if r.get("needs_review")])
     out.append("\n## 六、局限与下一步\n")
-    out.append(
-        f"- 有 **{review} 条**用例的事实断言标了 `needs_review`：仓库不含知识库 PDF，"
-        "这些 `must_contain` 需要按真实语料核校后才能当准数。"
-    )
+    if review:
+        out.append(
+            f"- 有 **{review} 条**用例的事实断言标了 `needs_review`，"
+            "这些 `must_contain` 需要按真实语料核校后才能当准数。"
+        )
+    else:
+        out.append("- 没有 `needs_review` 用例：断言均已按 `samples/` 下样例语料核页、核证据原文。")
     out.append(
         "- 证据支撑度是 token 重叠的**下界**，不理解同义改写，会低估真实忠实度；"
         "线上应叠加人工抽检。"
