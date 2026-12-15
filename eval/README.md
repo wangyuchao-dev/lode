@@ -165,8 +165,8 @@ python eval/runner.py --suite all --adapter mock
 # 终评：33 条，只跑一次，跑完公布
 python eval/runner.py --suite all --adapter live --split holdout
 
-# 出总账（给简历/答辩用的全量口径）
-python eval/runner.py --suite all --adapter live --split all
+# 出总账（给简历/答辩用的全量口径；--bind-mode all 才是黑盒全库）
+python eval/runner.py --suite all --adapter live --split all --bind-mode all
 ```
 
 三条规矩：

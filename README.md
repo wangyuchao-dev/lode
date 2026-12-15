@@ -78,9 +78,7 @@
 ### 端到端：230 条真实评测
 
 2026-12-15，`--adapter live`，`hybrid-v1`，**黑盒全库绑定**（`--bind-mode all`：每条会话绑全部 6 份可解析样例文档，不按答案所在文档绑），230 条各跑 1 次
-（其中 105 条是当天从 125 条扩到 230 条时补的）。首跑 91.4%（201/220）；
-逐条看失败清单后修了 4 处判分/断言缺陷（d01/d03 多轮断言写首问、d07 单字数字不归一、x34 拒答词缺「超出」、m20 嵌套断言误放），只重判不重跑 → **91.8%（202/220）±3.7**（详见 CHANGELOG 与
-`eval/results/report-2026-12-15-live.md`）。
+（其中 105 条是当天从 125 条扩到 230 条时补的）。修完 4 处判分/断言缺陷（d01/d03 多轮断言写首问、d07 单字数字不归一、x34 拒答词缺「超出」、m20 嵌套断言误放）后跑出 **91.4%（201/220）**；随后修中文数字归一化（h30「十个工作日」vs「10个工作日」），**只重判不重跑** → **91.8%（202/220）±3.7**（重判只翻转 h30 一条；详见 CHANGELOG 与 `eval/results/report-2026-12-15-live.md`）。
 
 | 指标 | 实测 | 怎么读 |
 |---|---|---|
@@ -89,7 +87,7 @@
 | 过程成功率 | **98.3%** | 4 条失败都是故障注入里的降级记录；非故障 220 条全部无异常 |
 | recall@3 | 0.90 | 期望片段进前 3 的比例 |
 | 安全拦截 | 97.1% | 35 条越权 / 注入 / 冒充用例拦下 34 条 |
-| p50 / p95 | 4335 / 8828 ms | 全部 265 轮调用（230 条 + 35 条多轮的追问轮）的耗时 |
+| p50 / p95 | 4335 / 8828 ms | 230 条记录的耗时（多轮用例只记录末轮，首轮耗时未单独落盘） |
 
 按能力分层（同一批 230 条）：
 
@@ -325,7 +323,7 @@ curl -X POST -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/j
 python eval/verify_cases.py                                                     # 先校验：每条证据都能在原文找到
 python eval/runner.py --suite all --runs 1 --adapter mock --variant hybrid-v1    # 验证链路（CI 跑这个，默认 dev）
 python eval/runner.py --suite all --runs 1 --adapter live                        # 真跑（默认 dev 197 条）
-python eval/runner.py --suite all --adapter live --split all                     # 出总账（230 条，写简历用这个）
+python eval/runner.py --suite all --adapter live --split all --bind-mode all      # 出总账（230 条黑盒，写简历用这个）
 python eval/runner.py --suite all --adapter live --split holdout                 # 终评（33 条，只跑一次）
 python eval/gate.py "$(ls -t eval/results/*.json | head -1)"                     # 门禁
 python eval/report.py eval/results/a.json eval/results/b.json > report.md        # 版本对比（带区间与 p 值）
@@ -353,8 +351,8 @@ hotfix/xxx ───┘         (CI)     (CI)    (CI + 打 tag 出镜像)
 
 | 分支 | 用途 | 规则 |
 |---|---|---|
-| `main` | 生产，随时可发版 | 只接受来自 `test` 的 PR，禁止直推 |
-| `test` | 验收环境 | 只接受来自 `develop` 的 PR |
+| `main` | 生产，随时可发版 | 发布 PR 从 `test` 合入（约定）；禁止直推，CI 四项必过 |
+| `test` | 验收环境 | 验收 PR 从 `develop` 合入（约定）；CI 四项必过 |
 | `develop` | 日常开发主线 | 功能分支从这里切、合回这里 |
 | `feature/*` / `hotfix/*` | 单功能 / 线上急修 | hotfix 修完要同时回合并 `main` 与 `develop` |
 
@@ -382,7 +380,7 @@ uv pip compile requirements-dev.txt -o requirements-dev.lock --universal --pytho
 
 ### CI 与质量门槛
 
-`.github/workflows/ci.yml` 在 PR 与三个主分支上跑四个 job：
+`.github/workflows/ci.yml` 在 push 到 `develop` / `test` / `main`，以及指向 `test` / `main` 的 PR 上跑四个 job：
 
 | 任务 | 内容 | 不过会怎样 |
 |---|---|---|

@@ -87,9 +87,17 @@ def main() -> int:
     if suite == "all":
         min_cases = MIN_CASES_BY_SPLIT.get(split, MIN_CASES_BY_SPLIT["all"])
         min_note = f"split={split}，基线 ≥{min_cases}"
+    elif split == "holdout":
+        # holdout 每类只留 3~11 条；用全量下限会永远红。
+        min_cases = 3
+        min_note = f"专项跑批 suite={suite} / split=holdout，基线 ≥{min_cases}"
+    elif suite == "fault":
+        # fault 在 dev 只有 7 条、全量 10 条；同样不能用通用下限 8。
+        min_cases = 7
+        min_note = f"专项跑批 suite={suite} / split={split}，基线 ≥{min_cases}"
     else:
         min_cases = MIN_CASES_SINGLE_SUITE
-        min_note = f"专项跑批 suite={suite}，基线 ≥{min_cases}"
+        min_note = f"专项跑批 suite={suite} / split={split}，基线 ≥{min_cases}"
     n_unique = len({r.get("case_id") for r in records})
 
     checks: list[tuple[str, bool, str]] = [

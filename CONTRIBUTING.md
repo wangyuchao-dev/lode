@@ -27,13 +27,13 @@ hotfix/xxx ───┘         (CI)     (CI)    (CI + 打 tag 出镜像)
 
 ### 分支保护（在 GitHub 上配置，一次即可）
 
-`main` 与 `test` 都应开启：
+`main` 与 `test` 已开启：
 
-- Require a pull request before merging（禁止直推）
-- Require status checks to pass（勾选 CI 的全部四个检查：`quality` / `test` / `eval` / `docker`）
+- Require status checks to pass：四项都勾上（GitHub 下拉框里显示的是 job 的 `name`）：
+  `代码质量（ruff）`、`单元测试（py3.12）`、`评测链路（mock）`、`镜像可构建`
 - Require branches to be up to date before merging
-- Do not allow bypassing the above settings
 
+> 单人维护，暂未强制要求 review、管理员仍可绕过；来源分支（`test`→`main`、`develop`→`test`）靠上面的约定，不靠 GitHub 强制。
 > 单人也别关掉 PR 流程：PR 页面留着一次「改了什么、为什么、怎么验的」，三个月后回看比 commit message 有用。
 
 ## 提交信息规范
@@ -108,7 +108,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1    # 测试 + 覆盖
 |---|---|---|
 | 测试数 / 覆盖率 | `pytest --cov`（与 CI 同一条命令） | 每次加删测试 |
 | 34 题命中率 | `python querying/eval_retrieval.py` | 改检索参数后 |
-| 230 条各维指标 | `python eval/runner.py --runs 1 --adapter live --split all` 后跑 `report.py` | 改检索 / 生成 / 提示词后 |
+| 230 条各维指标 | `python eval/runner.py --runs 1 --adapter live --split all --bind-mode all` 后跑 `report.py` | 改检索 / 生成 / 提示词后 |
 | 指标区间 / 能否下结论 | 同上，`report.py` 第五节点由 `eval/stats.py` 生成 | 改变统计口径时（`tests/test_eval_stats.py` 要先过） |
 | dev / holdout 条数 | `python -m pytest tests/test_eval_splits.py -q` | 加删题目时（名单不跟着自动变） |
 | 门禁基线值 | `python eval/gate.py <最新结果>` 的实际输出 | 门禁规则或切分调整时 |
@@ -129,9 +129,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\test.ps1    # 测试 + 覆盖
 
 1. `develop` → PR 到 `test`，在测试环境验一轮（含 `pytest`、手工冒烟、`eval/` 抽样）
 2. `test` → PR 到 `main`
-3. 在 `main` 上打 tag 并推送：`git tag v1.2.0 && git push origin v1.2.0`
-4. tag 触发 `Release` 流水线，构建镜像推到 `ghcr.io/wangyuchao-dev/lode:<版本>`
-5. 在 `CHANGELOG.md` 顶部补这一版的变更
+3. 在 `main` 上更新 `CHANGELOG.md`（把 `[Unreleased]` 归入新版本）、同步 `config/version.py` /
+   `pyproject.toml` / `CITATION.cff` 的版本号并提交
+4. 在 `main` 上打 tag 并推送：`git tag v1.14.0 && git push origin v1.14.0`
+5. tag 触发 `Release` 流水线，构建镜像推到 `ghcr.io/wangyuchao-dev/lode:<版本>`；再补 GitHub Release 说明：
+   `gh release create v1.14.0 --title "v1.14.0 — ..." --notes-file <md>`
 6. **发版后把 `main` 合回 `develop` 和 `test`**：
 
    ```bash

@@ -1,19 +1,24 @@
 name: Release
 
-# 打 tag（v1.2.0）时构建镜像并推到 GitHub Container Registry
+# 打 tag（如 v1.14.0）时构建镜像并推到 GitHub Container Registry
 on:
   push:
     tags: ["v*.*.*"]
-  workflow_dispatch:
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   image:
     name: 构建并推送镜像
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
 

@@ -62,7 +62,7 @@ Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement through GitHub:
 
 - 非敏感问题：开一个 issue 并提及 [@wangyuchao-dev](https://github.com/wangyuchao-dev)
-- 涉及隐私或敏感信息：通过 [Private vulnerability reporting](https://github.com/wangyuchao-dev/lode/security/advisories/new) 私密联系维护者
+- 涉及隐私或敏感信息：通过 [Private vulnerability reporting](https://github.com/wangyuchao-dev/lode/security/advisories/new) 私密联系维护者（该通道也接收需要保密的行为准则举报）
 
 All complaints will be reviewed and investigated promptly and fairly.
 
