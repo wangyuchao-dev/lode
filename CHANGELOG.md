@@ -10,6 +10,7 @@
 - 2026-12-15 审计发现：33 条 holdout 的 ID 集合自 12-09 固定，但其中 **18/33 条**在 12-14/15 的修题与终审提交里被改过（题面、证据、断言或拒答标记）。
 - 因此最终 93.6%（206/220）是修题后的 230 条全量结果，holdout 子集 29/30 只作诊断，不是干净留出；要确认性终评需另建未触碰的新题。
 - 同步修正 README、eval/README、docs/eval-framework.md、docs/agent-design.md、docs/deployment.md、eval/splits.py、eval/runner.py、eval/report.py 与 CI 注释里的「锁死 / 只做终评 / 没再打开」表述；数字与数据集未改。
+- 复核补修：eval/README 截断注入与 `expect` 分支更新为「砍一半 / 含 no_fabrication」；runner 删除重复旧注释；report 失败清单超过 30 条时标注「列出前 30 条」并重生成 sample-report；README 补故障注入半宽 ±22.7。
 
 ## [1.14.0] - 2026-12-15
 

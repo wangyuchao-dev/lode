@@ -382,7 +382,10 @@ def main() -> None:
 
     # ---------- 四、失败清单 ----------
     fails = [r for r in first_records(base) if not r["ok"] or not r["process_ok"]]
-    out.append(f"\n## 四、失败清单（{len(fails)} 条）\n")
+    if len(fails) > 30:
+        out.append(f"\n## 四、失败清单（共 {len(fails)} 条，列出前 30 条）\n")
+    else:
+        out.append(f"\n## 四、失败清单（{len(fails)} 条）\n")
     if not fails:
         out.append("无。\n")
     else:

@@ -332,7 +332,7 @@ python eval/gate.py "$(ls -t eval/results/*.json | head -1)"                    
 python eval/report.py eval/results/a.json eval/results/b.json > report.md        # 版本对比（带区间与 p 值）
 ```
 
-每个数字都带区间：总分 **93.6% ±3.3**（220 条），分层最宽到 **±12.9**（多文档 35 条）/ **±8.6**（静态 45 条）。
+每个数字都带区间：总分 **93.6% ±3.3**（220 条），分层最宽到 **±12.9**（多文档 35 条）/ **±8.6**（静态 45 条）；故障注入 10 条单独报，半宽 **±22.7**。
 口径见 `eval/stats.py`；holdout 名单见 `eval/splits.py`；理由见
 [eval/README.md](eval/README.md) 的「每个数字都带区间」与「33 条 holdout 的真实状态」两节。
 
