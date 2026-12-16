@@ -130,7 +130,7 @@ def main() -> None:
         "--split",
         default="dev",
         choices=list(SPLIT_CHOICES),
-        help="dev=调参用（默认），holdout=只做终评，all=全量出总账",
+        help="dev=调参用（默认），holdout=诊断子集（非干净留出），all=全量出总账",
     )
     ap.add_argument("--out", default=os.path.join(HERE, "results"))
     args = ap.parse_args()
