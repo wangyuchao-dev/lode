@@ -317,21 +317,24 @@ curl -X POST -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/j
 不报单一「准确率」，而是拆七维：**结果 / 检索 / 证据 / 过程 / 稳定性 / 成本 / 安全**。
 用例 **230 条 / 7 类**（静态 45 / 多轮 35 / 多跳 35 / 多文档 35 / 无答案 35 / 安全 35 / 故障 10），
 可离线跑、不花钱。2026-12-15 从 125 条扩到 230 条：新增 105 条补多轮/多跳/多文档/无答案/安全，让这五类每一类的 Wilson 半宽从 ±12~19 收到约 ±10。
-其中 **197 条用于调参（含新增 105 条），33 条 holdout 锁起来只做终评**（沿用 12-09 的名单，分层留出，每类至少 3 条）。
+其中 **197 条用于调参（含新增 105 条），33 条是 2026-12-09 固定的 holdout 名单**（分层留出，每类至少 3 条）。
+但 12-15 审计发现，这 33 条里有 **18 条在 12-09 之后被修改过**（题面、证据、断言或拒答标记）；
+所以它**不是干净留出**，结果只能当诊断子集。最终 93.6% 是修题后的 230 条全量口径，
+不是干净 holdout 终评；要做确认性终评，得另建一批没碰过的新题。
 
 ```bash
 python eval/verify_cases.py                                                     # 先校验：每条证据都能在原文找到
 python eval/runner.py --suite all --runs 1 --adapter mock --variant hybrid-v1    # 验证链路（CI 跑这个，默认 dev）
 python eval/runner.py --suite all --runs 1 --adapter live                        # 真跑（默认 dev 197 条）
 python eval/runner.py --suite all --adapter live --split all --bind-mode all      # 出总账（230 条黑盒，写简历用这个）
-python eval/runner.py --suite all --adapter live --split holdout                 # 终评（33 条，只跑一次）
+python eval/runner.py --suite all --adapter live --split holdout                 # 诊断子集（33 条；18 条被改过，非干净留出）
 python eval/gate.py "$(ls -t eval/results/*.json | head -1)"                     # 门禁
 python eval/report.py eval/results/a.json eval/results/b.json > report.md        # 版本对比（带区间与 p 值）
 ```
 
 每个数字都带区间：总分 **93.6% ±3.3**（220 条），分层最宽到 **±12.9**（多文档 35 条）/ **±8.6**（静态 45 条）。
 口径见 `eval/stats.py`；holdout 名单见 `eval/splits.py`；理由见
-[eval/README.md](eval/README.md) 的「每个数字都带区间」与「33 条锁起来」两节。
+[eval/README.md](eval/README.md) 的「每个数字都带区间」与「33 条 holdout 的真实状态」两节。
 
 - 设计口径：[docs/eval-framework.md](docs/eval-framework.md)（七维怎么定义、静态/动态为什么分开、TSR 为什么只取首次）
 - 跑法与用例格式：[eval/README.md](eval/README.md)
@@ -455,7 +458,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check.ps1
   故障注入 80.0% 是另一个短板（10 条、区间 49%~94%，只看得清方向）。多跳补到 35 条后是 94.3%
 - **多轮改写多一次模型调用**：230 条版 p50 4337 ms、p95 8946 ms，多轮改写是长尾来源之一，这是「准一点」换「慢一点」的显式取舍
 - 230 条出题自 7 份样例语料中的 6 份可解析文档（第 7 份扫描件无文字层，不入库），换语料必须重跑；绝对值看趋势，别当行业基准。
-  33 条 holdout 是 2026-12-09 才锁的，之前的调参也打开过 —— 它是前瞻隔离，别声称「测试集从没碰过」
+  33 条 holdout 的 ID 在 2026-12-09 固定，但之前的调参打开过，之后又有 18/33 条被改过（修题/断言/证据/拒答标记），
+  所以它**不是干净留出**：最终 93.6% 是修题后的全量结果，holdout 子集 29/30 只作诊断；确认性终评要另建未触碰的新题
 - 34 题的 A/B 只测召回，且样本量小 —— 它回答「混合检索有没有用」，不回答「系统准不准」
 - 单机 SQLite，没有并发压测；多 worker 下会话绑定仍在进程内存里（代码注释里写明了）
 - BM25 用 bi-gram 切词（不依赖 jieba），中文长词召回略弱于分词方案
