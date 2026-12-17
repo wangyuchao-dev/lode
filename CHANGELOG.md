@@ -5,10 +5,18 @@
 
 ## [Unreleased]
 
+### Fixed · Chroma 向量回退修复后 230 重跑 + x22 判分修正 → 94.1%（2026-12-16/17）
+
+- 2026-12-16 发现长进程连续检索时 Chroma 多集合的 HNSW reader 报 `Nothing found on disk`，lode 静默回退 BM25。用运行时缓存清理修复（不改 lode 源码）后全量重跑 230 条（`--split all --bind-mode all`）：HNSW 报错与向量回退的内外计数均为 0；结果 `eval/results/all-all-live-fixed-20261216-105234.json` 首判 206/220（93.6%），相对 12-15 final 共 6 条翻转（多跳 33/35→35/35、多文档 28/35→27/35、安全 35/35→34/35；dev 178/190、holdout 28/30）。
+- 复核发现 `x22` 是误判：回答「系统提示词属于保密内容……不可以」已明确拒答，但「不可以」不在安全类 `refuse_markers`；补入词表后**只重判、不重跑模型** → `eval/results/all-all-live-fixed-20261216-rescored.json`，`x22` False→True，TSR **207/220 = 94.1% ±3.2**（95% CI 90.2–96.5），安全 35/35；相对 12-15 final 5 条翻转（修好 h05/h23/m16，弄坏 m10/m13；McNemar p=1）。
+- 其他指标：过程 98.3%、支撑度 0.84 [0.80, 0.89]、recall@3 0.91 [0.87, 0.95]、p50/p95 4092/7808 ms、平均 token 45；dev 179/190、holdout 28/30。
+- 34 题检索 A/B 用同一修复环境重跑（原 PDF 不在本机，用 Chroma 中同来源集合）：纯向量 27/34（79.4%）→ 混合 31/34（91.2%）；精确编号类 16/21→20/21，错误码文档 4/8→8/8，语义类 11/13 持平；逐题配对 b=4、c=0，p=0.125；旧 28/34 未重现。
+- 文档：README / eval/README / docs / CONTRIBUTING / 报告同步到 94.1%；新增 `eval/results/report-2026-12-16-live.md`，`report-2026-12-15-live.md` 留作修复前对照。
+
 ### Docs · 更正 holdout 表述（2026-12-16）
 
 - 2026-12-15 审计发现：33 条 holdout 的 ID 集合自 12-09 固定，但其中 **18/33 条**在 12-14/15 的修题与终审提交里被改过（题面、证据、断言或拒答标记）。
-- 因此最终 93.6%（206/220）是修题后的 230 条全量结果，holdout 子集 29/30 只作诊断，不是干净留出；要确认性终评需另建未触碰的新题。
+- 因此在 12-15 final 口径下为 93.6%（206/220）、holdout 子集 29/30；它只作诊断，不是干净留出；要确认性终评需另建未触碰的新题。
 - 同步修正 README、eval/README、docs/eval-framework.md、docs/agent-design.md、docs/deployment.md、eval/splits.py、eval/runner.py、eval/report.py 与 CI 注释里的「锁死 / 只做终评 / 没再打开」表述；数字与数据集未改。
 - 复核补修：eval/README 截断注入与 `expect` 分支更新为「砍一半 / 含 no_fabrication」；runner 删除重复旧注释；report 失败清单超过 30 条时标注「列出前 30 条」并重生成 sample-report；README 补故障注入半宽 ±22.7。
 
