@@ -45,26 +45,39 @@ class RerankPipeline:
         self.last_ranked: list[tuple] = []
 
     def rerank(
-        self, query: str, recalled_docs: list[Document], final_top_n: int = 4
-    ) -> tuple[list[RetrievedEvidence], str]:
+        self,
+        query: str,
+        recalled_docs: list[Document],
+        final_top_n: int = 4,
+        *,
+        return_ranked: bool = False,
+    ) -> tuple[list[RetrievedEvidence], str] | tuple[list[RetrievedEvidence], str, list[tuple]]:
         """
         重排序流程入口
 
         :param query: 检索查询
         :param recalled_docs: 已召回的文档列表
         :param final_top_n: 最终输出的证据数量
-        :return: (evidence_list, formatted_context)
+        :param return_ranked: 同时返回过滤前的完整排序，供同一次调用的阈值放宽使用；
+                              不依赖实例共享状态，避免连续/并发调用串候选。
+        :return: (evidence_list, formatted_context)，或额外带 ranked
 
         相关性下限（QaConfig.min_score）就是在这一步生效的：
         精排模型给出的 relevance_score 是 0~1，低于阈值的片段直接丢弃 ——
         宁可返回空、让模型说「未找到相关资料」，也不要把无关内容硬塞进去。
         """
 
+        # 每次调用先清掉上一次的排序：旧实现在空召回时提前 return，留下
+        # 上一问的 last_ranked，下一问会被“阈值放宽”错误复用。
+        self.last_ranked = []
+
         # 1. 预过滤（长度 + 内容去重）
         pre_docs = self.__filter(recalled_docs)
 
         # 召回为空时直接返回：不去调精排接口（传空 documents 会报错）
         if not pre_docs:
+            if return_ranked:
+                return [], "", []
             return [], ""
 
         # 2. 专用 Rerank 模型精排（返回 [{index, relevance_score}]，按相关性降序）
@@ -105,7 +118,10 @@ class RerankPipeline:
                 continue
             kept.append((doc, score))
 
-        return self.to_evidence(kept[:final_top_n])
+        evidence, context = self.to_evidence(kept[:final_top_n])
+        if return_ranked:
+            return evidence, context, ranked
+        return evidence, context
 
     def to_evidence(self, items) -> tuple[list[RetrievedEvidence], str]:
         """把 [(doc, score)] 转成 (证据列表, 上下文文本)。

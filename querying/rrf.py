@@ -90,6 +90,10 @@ def rrf_scores(
     scores: dict[str, float] = {}
 
     for w, results in zip(weights, result_lists, strict=False):
+        # 权重为 0 的路不贡献候选：否则零分候选会进入重排，把纯向量/单路
+        # 实验污染成“看起来是两路、实际多了一条无来源候选”。
+        if w <= 0:
+            continue
         for rank, doc in enumerate(results, start=1):
             key = _doc_key(doc)
             doc_map[key] = doc

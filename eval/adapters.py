@@ -306,9 +306,15 @@ class LiveAdapter:
     # 慢响应的注入延迟。3 秒足够让 p95 明显变差，又不至于把评测拖到几分钟。
     slow_seconds = 3.0
 
-    def __init__(self, document_hash: str | None = None, bind_mode: str = "expected") -> None:
+    def __init__(
+        self,
+        document_hash: str | None = None,
+        bind_mode: str = "expected",
+        variant: str = "hybrid-v1",
+    ) -> None:
         self._agent = None
         self._doc = document_hash
+        self.variant = variant
         # expected：按 expected_evidence 绑涉及文档（定向基线，历史上跑的就是这个）
         # all     ：每条都绑全部已入库文档（黑盒，系统不知道答案在哪份文档里）
         self.bind_mode = bind_mode
@@ -323,8 +329,38 @@ class LiveAdapter:
             from agent.orchestrator import Agent
             from config.setting import QaConfig
 
-            self._agent = Agent(QaConfig())
+            cfg = QaConfig()
+            if self.variant == "vector-baseline":
+                # 显式纯向量基线：召回层不调用 BM25，也不保留零权重稀疏候选。
+                cfg.retrieval_mode = "vector"
+                cfg.dense_weight = 1.0
+                cfg.bm25_weight = 0.0
+            self._agent = Agent(cfg)
         return self._agent
+
+    def config_snapshot(self) -> dict[str, Any] | None:
+        """记录实际生效的检索配置，便于评测结果保存运行清单。"""
+        agent = self._agent
+        cfg = getattr(agent, "_config", None) if agent is not None else None
+        if cfg is None:
+            return None
+        keys = (
+            "chat_model",
+            "embedding_model",
+            "rerank_model",
+            "retrieval_mode",
+            "dense_weight",
+            "bm25_weight",
+            "recall_k",
+            "rrf_k",
+            "rerank_top_n",
+            "rerank_candidate_n",
+            "min_score",
+            "min_score_relaxed",
+            "enable_relaxed",
+            "history_limit",
+        )
+        return {key: getattr(cfg, key, None) for key in keys}
 
     def _bind(self, agent, session: str, case: dict[str, Any]) -> list[str]:
         """把用例期望证据涉及的文档绑到会话上，返回实际绑定的指纹。"""
@@ -438,7 +474,7 @@ class LiveAdapter:
     ) -> dict[str, Any]:
         agent = self._ensure()
         session = session or f"eval-{case['id']}"
-        self._bind(agent, session, case)
+        bound = self._bind(agent, session, case)
 
         question = case["question"] if turn == 0 else case.get("follow_ups", [])[turn - 1]
         t0 = time.perf_counter()
@@ -484,4 +520,13 @@ class LiveAdapter:
         # 多轮用例的记录对应的是最后一轮问答，question 也要写实际被问的那一轮，
         # 否则失败清单会出现「题面是首问、答案是追问」的错位（如 d03/d14）。
         rec["question"] = question
+        # 评测审计字段：实际绑定文档、检索是否走缓存/降级、阈值是否放宽。
+        # 这些不参与判分，但能把“黑盒全库”“缓存命中”“纯向量是否真纯”
+        # 从口头承诺变成结果文件里可核对的事实。
+        rec["eval_session"] = session
+        rec["bound_documents"] = list(bound)
+        rec["bound_document_count"] = len(bound)
+        rec["cached"] = bool(out.get("cached", False))
+        rec["relaxed"] = bool(out.get("relaxed", False))
+        rec["retrieval_degraded"] = out.get("retrieval_degraded") or []
         return rec
