@@ -383,6 +383,8 @@ MULTIHOP = [
         ev=[("星辰科技管理制度汇编", 7)],
         must=["百分之二十"],
         text="费用超出原申请额度百分之二十以上的，须补办审批。",
+        required_facts=["费用超出原申请额度百分之二十以上的，须补办审批。"],
+        reasoning_steps=["定位出差费用变更条款", "读取补办审批的额度阈值"],
     ),
     dict(
         id="h07",
@@ -411,6 +413,8 @@ MULTIHOP = [
         ev=[("星辰科技管理制度汇编", 10)],
         must=["三个工作日"],
         text="账号权限按最小必要原则授予，岗位调整时须在三个工作日内完成权限回收与重新分配。",
+        required_facts=["岗位调整时须在三个工作日内完成权限回收与重新分配。"],
+        reasoning_steps=["定位账号权限管理条款", "读取岗位调整后的权限回收时限"],
     ),
     dict(
         id="h11",
@@ -425,6 +429,10 @@ MULTIHOP = [
         ev=[("星辰科技管理制度汇编", 8)],
         must=["法务部"],
         text="合同类用印须先经法务部审核；对外承诺类文件须经分管副总审批；涉及担保、授权、诉讼的文件须经总经理审批。",
+        required_facts=[
+            "合同类用印须先经法务部审核；对外承诺类文件须经分管副总审批；涉及担保、授权、诉讼的文件须经总经理审批。"
+        ],
+        reasoning_steps=["先按文件类型区分用印审批路径", "读取合同类用印的第一审核部门"],
     ),
     dict(
         id="h13",
@@ -593,7 +601,7 @@ MULTIHOP = [
 def write(name: str, rows: list[dict]) -> None:
     """按统一 schema 落盘，证据格式 `文档名#页码`。"""
     path = os.path.join(OUT, name)
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         for r in rows:
             ev = r["ev"]
             evs = ev if isinstance(ev, list) else [ev]
@@ -606,6 +614,9 @@ def write(name: str, rows: list[dict]) -> None:
                 "must_contain": r["must"],
                 "evidence_text": r["text"],
             }
+            for key in ("required_facts", "reasoning_steps"):
+                if key in r:
+                    item[key] = r[key]
             f.write(json.dumps(item, ensure_ascii=False) + "\n")
     print(f"  {name}: {len(rows)} 条")
 
