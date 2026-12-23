@@ -3,13 +3,13 @@
 [![CI](https://github.com/wangyuchao-dev/lode/actions/workflows/ci.yml/badge.svg)](https://github.com/wangyuchao-dev/lode/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![Tests](https://img.shields.io/badge/tests-300-brightgreen)
-![Coverage](https://img.shields.io/badge/coverage-75.1%25-brightgreen)
+![Coverage](docs/images/coverage-75.2.svg)
 ![Eval](https://img.shields.io/badge/eval-230%20cases-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 把几十页制度 PDF 变成「问一句话、答案带出处」的问答系统。
 
-**核心不是把文档塞进向量库，而是把检索做准**：意图先分流 → 双路召回 → 按名次融合 → 精排压噪 → 阈值兜底 → 预算装配 → 硬校验。每一步都要能回答「这一下带来多少收益」，所以配了两套评测：34 题隔离变量的检索 A/B，230 条七类能力的分层真跑（2026-12-15 由 125 条扩充，12-16 修复向量回退后重跑）。
+**核心不是把文档塞进向量库，而是把检索做准**：意图先分流 → 双路召回 → 按名次融合 → 精排压噪 → 阈值兜底 → 预算装配 → 硬校验。每一步都要能回答「这一下带来多少收益」，所以配了两套评测：34 题隔离变量的检索 A/B，230 条七类能力的分层真跑（2026-12-15 由 125 条扩充；12-16 修复向量回退、12-23 会话隔离重跑，当前口径 91.8%）。
 
 [![矿脉架构图：上传建库 + 双路召回 → RRF → 精排 → 阈值 → 预算装配 → 生成 → 硬校验](docs/archify/lode-architecture.png)](https://wangyuchao-dev.github.io/lode/archify/lode-architecture.html)
 
@@ -392,7 +392,7 @@ uv pip compile requirements-dev.txt -o requirements-dev.lock --universal --pytho
 | 任务 | 内容 | 不过会怎样 |
 |---|---|---|
 | `quality` | `ruff check` + `ruff format --check` | 挡住不合规的代码进主干 |
-| `test` | `pytest --cov`，**覆盖率门槛 65%**（当前 75.1%） | 挡住「新加一堆没测的代码」 |
+| `test` | `pytest --cov`，**覆盖率门槛 65%**（当前 75.2%） | 挡住「新加一堆没测的代码」 |
 | `eval` | `--adapter mock` + `gate.py` 断言链路有效 | 挡住「评测本身失效了还全绿」 |
 | `docker` | 镜像可构建 | 挡住「本地能跑、镜像起不来」 |
 
