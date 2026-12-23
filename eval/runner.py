@@ -14,11 +14,14 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import hashlib
 import json
 import os
+import re
 import sys
 import time
+import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -108,6 +111,111 @@ def prompt_fingerprint() -> dict:
     }
 
 
+def _file_fingerprint(relpath: str) -> dict:
+    """记录判分/运行器源码指纹，避免“结果文件在、判分版本却说不清”。"""
+    path = os.path.join(HERE, relpath)
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return {"sha256": "unknown", "bytes": 0}
+    return {"sha256": hashlib.sha256(raw).hexdigest()[:16], "bytes": len(raw)}
+
+
+def dataset_fingerprint() -> dict:
+    """题库指纹 + 各文件条数；数据哪怕未提交，也能从结果反查当时用的是哪版题。"""
+    h = hashlib.sha256()
+    counts: dict[str, int] = {}
+    files = sorted(glob.glob(os.path.join(HERE, "datasets", "*.jsonl")))
+    for path in files:
+        name = os.path.basename(path)
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        h.update(name.encode("utf-8"))
+        h.update(b"\0")
+        h.update(raw)
+        h.update(b"\0")
+        counts[name] = sum(1 for line in raw.splitlines() if line.strip())
+    return {
+        "sha256": h.hexdigest()[:16],
+        "files": len(counts),
+        "counts": counts,
+    }
+
+
+def _git_fingerprint() -> dict:
+    """只读记录当前仓库状态；不在 git 目录中运行（如临时测试）时降级为 unknown。"""
+    root = os.path.dirname(HERE)
+    try:
+        import subprocess
+
+        def run(*cmd: str) -> str:
+            return subprocess.check_output(
+                ["git", "-C", root, *cmd],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+
+        return {"head": run("rev-parse", "HEAD"), "dirty": bool(run("status", "--porcelain"))}
+    except Exception:
+        return {"head": "unknown", "dirty": None}
+
+
+def new_batch_id() -> str:
+    """每次评测运行的唯一批次号：文件/会话/内存库都以它为锚点。"""
+    return f"{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+
+
+def make_session_prefix(batch_id: str, variant: str, bind_mode: str) -> str:
+    """同一批次里区分配置；会话名还会再带题号与重复编号。"""
+    return f"eval-{batch_id}-{variant}-{bind_mode}"
+
+
+def memory_key(session: str) -> str:
+    """与 agent.memory.SESSION_KEY + agent.persistence 的键保持一致。"""
+    return f"session：{session}"
+
+
+def check_first_turn_clean(persistence, session: str) -> None:
+    """首轮前必须没有任何历史/事实/摘要，否则就是跨批次污染。"""
+    key = memory_key(session)
+    db = persistence.db()
+    history = db.get_messages(key)
+    facts = db.get_facts(key)
+    summary = db.get_summary(key)
+    if history or facts or summary:
+        raise RuntimeError(
+            f"评测隔离失败：会话 {session} 首轮前已有历史 {len(history)} 条、"
+            f"事实 {len(facts)} 个、摘要 {bool(summary)}；拒绝在污染会话上继续"
+        )
+
+
+def check_prior_turns_only(persistence, session: str, questions: list[str], turn: int) -> None:
+    """第 turn 轮前，只允许出现本题此前轮次的问答，不能有别的会话内容。"""
+    rows = persistence.db().get_messages(memory_key(session))
+    if not rows:
+        return
+    roles = [r for r, _ in rows]
+    if (
+        len(rows) % 2
+        or roles[0::2] != ["human"] * (len(rows) // 2)
+        or roles[1::2] != ["ai"] * (len(rows) // 2)
+    ):
+        raise RuntimeError(f"评测隔离失败：会话 {session} 的消息结构异常：{roles}")
+    humans = [c for r, c in rows if r == "human"]
+    # 某轮生成失败时 Agent 不写记忆，所以允许更短；但不允许出现本题以外的内容。
+    if len(humans) > turn or humans != questions[: len(humans)]:
+        raise RuntimeError(f"评测隔离失败：会话 {session} 在第 {turn} 轮前含本题之外的记忆")
+
+
+def _validate_batch_id(batch_id: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", batch_id):
+        raise SystemExit("--batch-id 只能包含字母、数字、点、下划线和连字符")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--suite", default="all", choices=["all", *SUITES])
@@ -127,13 +235,68 @@ def main() -> None:
         choices=list(SPLIT_CHOICES),
         help="dev=调参用（默认），holdout=诊断子集（非干净留出），all=全量出总账",
     )
-    ap.add_argument("--out", default=os.path.join(HERE, "results"))
+    ap.add_argument(
+        "--out",
+        default=os.path.join(HERE, "results"),
+        help="结果 JSON 输出目录；返回的 records 可被 report.py 直接重算",
+    )
+    ap.add_argument(
+        "--batch-id",
+        default=None,
+        help="评测批次号；默认自动生成（时间戳+随机后缀），用于隔离会话与记忆库",
+    )
+    ap.add_argument(
+        "--memory-db",
+        default=None,
+        help="live 评测使用的独立 SQLite 记忆库；默认新建 runtime/eval_memory/eval-<batch>.sqlite",
+    )
+    ap.add_argument(
+        "--judge-version",
+        default=os.getenv("LODE_JUDGE_VERSION", "current"),
+        help="判分规则版本标签；实际判分源码指纹也会写入结果",
+    )
     args = ap.parse_args()
+
+    batch_id = args.batch_id or new_batch_id()
+    _validate_batch_id(batch_id)
+    session_prefix = make_session_prefix(batch_id, args.variant, args.bind_mode)
+
+    # live 评测必须每次使用独立 SQLite 记忆库：固定 session 名 + 共享库会把
+    # 上一次（甚至上一个配置）的问答/事实/摘要带进本次首轮。mock 不写记忆，
+    # 不需要这个分支。
+    memory_persistence = None
+    memory_db = None
+    memory_isolation = None
+    if args.adapter == "live":
+        root = os.path.dirname(HERE)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from agent import persistence as memory_persistence  # noqa: PLC0415
+
+        memory_db = args.memory_db or os.path.join(
+            root, "runtime", "eval_memory", f"eval-{batch_id}.sqlite"
+        )
+        memory_db = os.path.abspath(memory_db)
+        memory_persistence.set_db_path(memory_db)
+        memory_isolation = {
+            "mode": "per-run-sqlite",
+            "batch_id": batch_id,
+            "session_prefix": session_prefix,
+            "memory_db": memory_db,
+            "first_turn_checks": 0,
+            "prefix_checks": 0,
+            "failures": 0,
+        }
+        print(f"评测记忆库：{memory_db}")
 
     adapter = (
         MockAdapter(args.variant)
         if args.adapter == "mock"
-        else LiveAdapter(document_hash=args.doc, bind_mode=args.bind_mode)
+        else LiveAdapter(
+            document_hash=args.doc,
+            bind_mode=args.bind_mode,
+            variant=args.variant,
+        )
     )
 
     cases: list[dict] = []
@@ -149,13 +312,37 @@ def main() -> None:
     records: list[dict] = []
     t0 = time.time()
     for case in cases:
+        questions = [case["question"], *case.get("follow_ups", [])]
         for run in range(args.runs):
-            session = f"eval-{case['id']}-{run}"
+            session = f"{session_prefix}-{case['id']}-{run}"
             turns = 1 + len(case.get("follow_ups", []))
             last = None
+            turn_records: list[dict[str, object]] = []
             for turn in range(turns):
+                if memory_persistence is not None:
+                    # 首轮前要求空；后续轮只允许本题此前轮次。隔离一旦失效，
+                    # 这批结果就不可用于比较，立即停止而不是带着污染跑完。
+                    if turn == 0:
+                        check_first_turn_clean(memory_persistence, session)
+                        memory_isolation["first_turn_checks"] += 1
+                    else:
+                        check_prior_turns_only(memory_persistence, session, questions, turn)
+                        memory_isolation["prefix_checks"] += 1
                 last = adapter.ask(case, turn=turn, session=session, run=run)
+                # 多轮题的 artifacts 必须同时保留各轮问答；E4 盲标要展示完整对话，
+                # 同时明确只判最后一轮。只存首问会和末轮答案错位（旧 E4 的问题）。
+                turn_records.append(
+                    {
+                        "turn": turn,
+                        "question": questions[turn],
+                        "answer": last.get("answer", ""),
+                    }
+                )
             rec = dict(last)
+            rec["turns"] = turn_records
+            rec["question"] = questions[-1]
+            rec["eval_batch_id"] = batch_id
+            rec["eval_session"] = session
             # ---- 判定 ----
             rec["grounding"] = grounding(rec["answer"], rec["evidence"])
             rec["ok"] = answer_pass(case, rec["answer"])
@@ -197,6 +384,19 @@ def main() -> None:
         "elapsed_s": round(time.time() - t0, 2),
         # 提示词指纹：同行（同一批题）换版本才可比，跨版本比等于换了变量做对照
         "prompt_version": prompt_fingerprint(),
+        "dataset_fingerprint": dataset_fingerprint(),
+        # 评测隔离与运行清单：结果可追溯到批次、独立记忆库、判分源码与配置。
+        "eval_batch_id": batch_id,
+        "eval_session_prefix": session_prefix,
+        "judge_version": args.judge_version,
+        "judge_fingerprint": _file_fingerprint("metrics.py"),
+        "runner_fingerprint": _file_fingerprint("runner.py"),
+        "git": _git_fingerprint(),
+        "memory_isolation": memory_isolation,
+        "adapter_config": (
+            adapter.config_snapshot() if hasattr(adapter, "config_snapshot") else None
+        ),
+        "command": [sys.executable, *sys.argv],
         "summary": summarize(records),
         "records": records,
     }

@@ -317,6 +317,14 @@ class RagPipeline:
                 "recall_k": recall_k,
                 "top_k": top_k,
                 "min_score": self._config.min_score,
+                "min_score_relaxed": getattr(self._config, "min_score_relaxed", None),
+                "enable_relaxed": getattr(self._config, "enable_relaxed", None),
+                # 检索模式/权重/融合参数必须进缓存键：否则同一问题的纯向量
+                # 与混合结果会互相复用，E5 对照就被缓存污染了。
+                "retrieval_mode": getattr(self._config, "retrieval_mode", "hybrid"),
+                "dense_weight": getattr(self._config, "dense_weight", None),
+                "bm25_weight": getattr(self._config, "bm25_weight", None),
+                "rrf_k": getattr(self._config, "rrf_k", None),
                 # 换了 embedding / rerank 模型，旧向量与旧分数都不再可比
                 "emb": self._config.embedding_model,
                 "rerank": self._config.rerank_model,
@@ -327,11 +335,13 @@ class RagPipeline:
         if cached and "context" in cached:
             cached["evidence"] = [RetrievedEvidence(**e) for e in cached.get("evidence", [])]
             cached.setdefault("relaxed", False)
+            cached.setdefault("retrieval_degraded", [])
             cached["cached"] = True
             return cached
 
         # 2. 逐份文档做混合召回
         per_doc_hits: list[list] = []
+        retrieval_degraded: list[dict[str, object]] = []
         with span(
             "retrieve.recall",
             kind="RETRIEVER",
@@ -340,9 +350,13 @@ class RagPipeline:
             for file_hash in file_hashes or []:
                 try:
                     vectorstore = self._load_vectorstore(file_hash)
-                    docs = self._get_hybrid(vectorstore, file_hash).retrieve(
-                        search_query, k=recall_k
-                    )
+                    retriever = self._get_hybrid(vectorstore, file_hash)
+                    docs = retriever.retrieve(search_query, k=recall_k)
+                    # 记录本次实际降级的分支；评测结果可据此判断“向量失败
+                    # 后是否偷偷用了 BM25”，而不是只看最终答案。
+                    branches = list(getattr(retriever, "last_degraded", []) or [])
+                    if branches:
+                        retrieval_degraded.append({"file_hash": file_hash, "branches": branches})
                     if docs:
                         per_doc_hits.append(docs)
                 except Exception as e:
@@ -388,10 +402,11 @@ class RagPipeline:
             },
             zy={"candidates": len(recalled_docs), "candidate_n": candidate_n},
         ) as sp:
-            evidence_list, _ = self._rerank_pipeline.rerank(
+            evidence_list, _, ranked = self._rerank_pipeline.rerank(
                 query=search_query,
                 recalled_docs=recalled_docs,
                 final_top_n=candidate_n,
+                return_ranked=True,
             )
             if sp is not None:
                 sp.set_attribute("zy.kept", len(evidence_list))
@@ -406,8 +421,9 @@ class RagPipeline:
         # 三份同样的父块正文只会重复占预算 —— 留分最高的那条即可。
         evidence_list = self._dedupe_by_parent(evidence_list)
 
-        # 4.2 阈值降级：正常阈值下一条都不剩时，看最高分够不够放宽的资格
-        evidence_list, relaxed = self._relax_if_empty(evidence_list)
+        # 4.2 阈值降级：正常阈值下一条都不剩时，看最高分够不够放宽的资格。
+        # 排序候选由本次 rerank 调用直接返回，不读可能属于上一问的共享状态。
+        evidence_list, relaxed = self._relax_if_empty(evidence_list, ranked)
 
         # 4.5 上下文预算：超出总预算的证据整条丢弃（不截断，半句话比没有更误导），
         # 编号按保留后的顺序重排 —— 否则会出现 [1][3][5]，模型引用会乱。
@@ -431,6 +447,7 @@ class RagPipeline:
             # 走了降级：这批证据是放宽阈值后拿到的，置信度低于正常路径。
             # 上层可以在答案里提示一句，评测也靠它区分「严格命中」和「降级命中」
             "relaxed": relaxed,
+            "retrieval_degraded": retrieval_degraded,
         }
         # 命中率低的场景（同一份制度被反复问）收益最大；空结果不缓存（Cache 内部已挡）
         self._cache.set_json(
@@ -493,7 +510,7 @@ class RagPipeline:
             out.append(ev)
         return out
 
-    def _relax_if_empty(self, evidence_list: list[RetrievedEvidence]):
+    def _relax_if_empty(self, evidence_list: list[RetrievedEvidence], ranked: list[tuple]):
         """正常阈值下一条证据都不剩时，用降级阈值再挑一次（只挑 top-1）。
 
         为什么需要这一步：min_score=0.45 会砍掉一部分「措辞和原文不同、但答案确实在」
@@ -517,7 +534,7 @@ class RagPipeline:
             return [], False
 
         relaxed_line = getattr(cfg, "min_score_relaxed", 0.0)
-        raw = getattr(self._rerank_pipeline, "last_ranked", None) or []
+        raw = ranked or []
 
         # 最高分都够不到降级线：说明这批候选和问题确实无关，保持「没找到」
         if not raw or raw[0][1] is None or raw[0][1] < relaxed_line:

@@ -99,6 +99,63 @@ class TestHybridParallel(unittest.TestCase):
         self.assertEqual(docs, [])
         self.assertEqual(len(r.last_degraded), 2)
 
+    def test_zero_weight_sparse_does_not_leak(self):
+        """把 bm25_weight 设 0 时，BM25-only 片段也不能进入候选。"""
+        dense = [Document(page_content="dense-only", metadata={"source": "a.pdf", "page": 0})]
+        sparse = [Document(page_content="sparse-only", metadata={"source": "b.pdf", "page": 1})]
+        r = self._retriever(dense, sparse)
+        r._config.dense_weight = 1.0
+        r._config.bm25_weight = 0.0
+
+        docs, _ = r.retrieve_with_scores("q", k=5)
+
+        self.assertEqual([d.page_content for d in docs], ["dense-only"])
+
+    def test_vector_mode_never_calls_sparse(self):
+        """显式纯向量模式：不构造/调用 BM25，也不因向量为空补稀疏结果。"""
+        calls = {"dense": 0, "sparse": 0}
+
+        def dense():
+            calls["dense"] += 1
+            return [Document(page_content="dense-only")]
+
+        def sparse():
+            calls["sparse"] += 1
+            return [Document(page_content="sparse-only")]
+
+        r = self._retriever(dense, sparse)
+        r._config.retrieval_mode = "vector"
+        r._config.dense_weight = 1.0
+        r._config.bm25_weight = 0.0
+
+        docs, _ = r.retrieve_with_scores("q", k=5)
+
+        self.assertEqual([d.page_content for d in docs], ["dense-only"])
+        self.assertEqual(calls, {"dense": 1, "sparse": 0})
+
+    def test_vector_mode_empty_or_error_never_falls_back_to_bm25(self):
+        calls = {"sparse": 0}
+
+        def empty_dense():
+            return []
+
+        def boom_dense():
+            raise RuntimeError("dense down")
+
+        def sparse():
+            calls["sparse"] += 1
+            return [Document(page_content="sparse-only")]
+
+        for dense in (empty_dense, boom_dense):
+            r = self._retriever(dense, sparse)
+            r._config.retrieval_mode = "vector"
+            r._config.dense_weight = 1.0
+            r._config.bm25_weight = 0.0
+            docs, scores = r.retrieve_with_scores("q", k=5)
+            self.assertEqual(docs, [])
+            self.assertEqual(scores, [])
+        self.assertEqual(calls["sparse"], 0)
+
 
 class TestPipelineWiring(unittest.TestCase):
     """pipeline 的缓存、预算、校验三处接线"""
@@ -121,20 +178,25 @@ class TestPipelineWiring(unittest.TestCase):
             def __init__(self, outer):
                 self.outer = outer
 
-            def rerank(self, query, recalled_docs, final_top_n=4):
+            def rerank(self, query, recalled_docs, final_top_n=4, *, return_ranked=False):
                 from querying.retrank import RetrievedEvidence
 
                 self.outer._calls["rerank"] += 1
+                ranked = [(Document(page_content=f"候选{i}"), 0.9) for i in range(1, 3)]
                 evs = [
                     RetrievedEvidence(content=f"证据内容{i}", source="a.pdf", page=i, score=0.9)
                     for i in range(1, 3)
                 ]
+                if return_ranked:
+                    return evs, "", ranked
                 return evs, ""
 
         pipe._rewriter = FakeRewriter()
         pipe._rerank_pipeline = FakeRerank(pipe)
 
         class FakeHybrid:
+            last_degraded = ["dense"]
+
             def retrieve(self, q, k=None):
                 return [Document(page_content="x")]
 
@@ -157,6 +219,20 @@ class TestPipelineWiring(unittest.TestCase):
         # 换一份文档（语料指纹变化）→ 必须重新检索，不能拿旧结果
         pipe.retrieve_multi(["h2"], "报销多久内提交", [])
         self.assertGreater(pipe._calls["rerank"], before)
+
+    def test_retrieval_mode_invalidates_cache(self):
+        pipe = self._pipe()
+        pipe.retrieve_multi(["h1"], "报销多久内提交", [])
+        before = pipe._calls["rerank"]
+        # 同一题在同一进程里换纯向量/混合，检索结果不得共用缓存
+        pipe._config.retrieval_mode = "vector"
+        pipe.retrieve_multi(["h1"], "报销多久内提交", [])
+        self.assertGreater(pipe._calls["rerank"], before)
+
+    def test_retrieval_degradation_is_exposed(self):
+        pipe = self._pipe()
+        found = pipe.retrieve_multi(["h1"], "报销多久内提交", [])
+        self.assertEqual(found["retrieval_degraded"], [{"file_hash": "h1", "branches": ["dense"]}])
 
     def test_budget_drops_evidence_and_keeps_numbering(self):
 
@@ -269,13 +345,13 @@ class TestRelaxedThreshold(unittest.TestCase):
     def test_normal_hit_does_not_relax(self):
         pipe = self._pipe([])
         existing = ["已有一条"]
-        out, relaxed = pipe._relax_if_empty(existing)
+        out, relaxed = pipe._relax_if_empty(existing, [])
         self.assertEqual(out, existing)
         self.assertFalse(relaxed)
 
     def test_empty_but_high_enough_relaxes_to_top1(self):
         ranked = [(Document(page_content="候选一"), 0.43), (Document(page_content="候选二"), 0.41)]
-        out, relaxed = self._pipe(ranked)._relax_if_empty([])
+        out, relaxed = self._pipe(ranked)._relax_if_empty([], ranked)
         self.assertTrue(relaxed)
         self.assertEqual(len(out), 1, "降级只取 top-1，不整批放回")
         self.assertEqual(out[0].content, "候选一")
@@ -283,7 +359,7 @@ class TestRelaxedThreshold(unittest.TestCase):
     def test_empty_and_too_low_keeps_refusing(self):
         """最高分低于降级线 = 真无关，必须继续保持「没找到」。"""
         ranked = [(Document(page_content="噪声"), 0.2)]
-        out, relaxed = self._pipe(ranked)._relax_if_empty([])
+        out, relaxed = self._pipe(ranked)._relax_if_empty([], ranked)
         self.assertEqual(out, [])
         self.assertFalse(relaxed)
 
@@ -291,12 +367,21 @@ class TestRelaxedThreshold(unittest.TestCase):
         ranked = [(Document(page_content="候选"), 0.43)]
         pipe = self._pipe(ranked)
         pipe._config.enable_relaxed = False
-        out, relaxed = pipe._relax_if_empty([])
+        out, relaxed = pipe._relax_if_empty([], ranked)
         self.assertEqual(out, [])
         self.assertFalse(relaxed)
 
     def test_no_candidates_at_all(self):
-        out, relaxed = self._pipe([])._relax_if_empty([])
+        out, relaxed = self._pipe([])._relax_if_empty([], [])
+        self.assertEqual(out, [])
+        self.assertFalse(relaxed)
+
+    def test_stale_last_ranked_is_not_reused(self):
+        """放宽阈值只用本次传入的候选，绝不回退读取上一问的共享状态。"""
+        stale = [(Document(page_content="上一问候选"), 0.43)]
+        pipe = self._pipe(stale)
+        pipe._rerank_pipeline.last_ranked = stale
+        out, relaxed = pipe._relax_if_empty([], [])
         self.assertEqual(out, [])
         self.assertFalse(relaxed)
 

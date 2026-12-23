@@ -91,6 +91,16 @@ class TestRRF(unittest.TestCase):
         self.assertEqual(rrf_fuse([]), [])
         self.assertEqual(rrf_scores([]), [])
 
+    def test_zero_weight_list_does_not_contribute(self):
+        """权重为 0 的分支不得把候选带进融合结果。"""
+        from querying.rrf import rrf_scores
+
+        dense = _doc("dense-only", page=0)
+        sparse = _doc("sparse-only", page=1)
+        pairs = rrf_scores([[dense], [sparse]], k=60, weights=[1.0, 0.0])
+        self.assertEqual([d.page_content for d, _ in pairs], ["dense-only"])
+        self.assertNotIn("sparse-only", [d.page_content for d, _ in pairs])
+
 
 # ============================================================
 # 2. 记忆三层
@@ -274,6 +284,40 @@ class TestRerank(unittest.TestCase):
             ev, ctx = pipe.rerank("q", [], final_top_n=3)
         self.assertEqual((ev, ctx), ([], ""))
         self.assertEqual(calls["n"], 0)
+
+    def test_empty_recall_clears_previous_ranked(self):
+        """上一问的候选不能在空召回时残留，否则下一问的阈值放宽会复用旧证据。"""
+        import dashscope
+
+        pipe = self._pipe()
+        stale = self._docs(1)[0]
+        pipe.last_ranked = [(stale, 0.43)]
+        with patch.object(
+            dashscope.TextReRank,
+            "call",
+            staticmethod(lambda **kw: (_ for _ in ()).throw(AssertionError("不该调精排"))),
+        ):
+            ev, ctx = pipe.rerank("q", [], final_top_n=3)
+        self.assertEqual((ev, ctx), ([], ""))
+        self.assertEqual(pipe.last_ranked, [])
+
+    def test_return_ranked_exposes_current_call(self):
+        import dashscope
+
+        pipe = self._pipe()
+        docs = self._docs(2)
+        scores = [
+            {"index": 0, "relevance_score": 0.9},
+            {"index": 1, "relevance_score": 0.8},
+        ]
+        with patch.object(
+            dashscope.TextReRank, "call", staticmethod(lambda **kw: self._resp(scores))
+        ):
+            ev, ctx, ranked = pipe.rerank("q", docs, final_top_n=2, return_ranked=True)
+        self.assertEqual(len(ev), 2)
+        self.assertEqual(len(ranked), 2)
+        self.assertEqual([d.page_content for d, _ in ranked], [d.page_content for d in docs])
+        self.assertEqual(pipe.last_ranked, ranked)
 
     def test_rerank_exception_degrades(self):
         import dashscope
@@ -485,7 +529,10 @@ class TestMultiDoc(unittest.TestCase):
         pipe._rewriter = FakeRewriter()
         pipe._load_vectorstore = lambda h: object()
         pipe._get_hybrid = lambda vs, h: FakeHybrid()
-        pipe._rerank_pipeline = types.SimpleNamespace(rerank=lambda **kw: ([], ""))
+        pipe._rerank_pipeline = types.SimpleNamespace(
+            rerank=lambda **kw: ([], "", []),
+            last_ranked=[],
+        )
         pipe._answer_gen = BoomAnswer()
 
         out = pipe.query_multi(["h1", "h2"], "年终奖怎么算", [])
@@ -514,10 +561,10 @@ class TestMultiDoc(unittest.TestCase):
                     )
                 ]
 
-        def fake_rerank(query, recalled_docs, final_top_n=4):
+        def fake_rerank(query, recalled_docs, final_top_n=4, *, return_ranked=False):
             seen["n"] = len(recalled_docs)
             seen["srcs"] = sorted({d.metadata.get("source") for d in recalled_docs})
-            return [], ""
+            return [], "", []
 
         pipe._rewriter = FakeRewriter()
         pipe._load_vectorstore = lambda h: object()

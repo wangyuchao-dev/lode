@@ -260,6 +260,7 @@
                 {{ routeLabel(m.meta.route) }}
               </span>
               <span>意图 {{ m.meta.intent }}</span>
+              <span v-if="m.meta.streaming">生成中，待核验</span>
               <span v-if="m.meta.searchQuery && m.meta.searchQuery !== m.meta.question">
                 检索词：{{ m.meta.searchQuery }}
               </span>
@@ -454,6 +455,13 @@ createApp({
             botMsg.meta.evidence = ev.evidence;
           } else if (ev.event === 'delta') {
             botMsg.text += ev.text;
+            this.scrollDown();
+          } else if (ev.event === 'done') {
+            // 流式阶段显示的是未校验预览；done 的 answer 才是最终稿，
+            // 必须替换，否则界面和记忆里的答案会不一致。
+            if (typeof ev.answer === 'string') botMsg.text = ev.answer;
+            botMsg.meta.postcheck = ev.postcheck || null;
+            botMsg.meta.streaming = false;
             this.scrollDown();
           } else if (ev.event === 'error') {
             botMsg.text += (botMsg.text ? '\n\n' : '') + '（生成中断：' + ev.message + '）';

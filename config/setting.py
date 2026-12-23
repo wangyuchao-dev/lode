@@ -50,6 +50,10 @@ class QaConfig:
     # 实测 0.7/0.3 比等权好 —— 员工手册从 7/9 恢复到 8/9，技术手册保持 8/8
     dense_weight: float = 0.7
     bm25_weight: float = 0.3
+    # 检索模式：hybrid = 向量 + BM25；vector = 仅向量。
+    # 纯向量基线必须显式走这个开关，不能靠把 bm25_weight 设成 0 混过去 ——
+    # 旧实现即使权重为 0 也会调用 BM25，并把零分候选留在融合结果里。
+    retrieval_mode: str = "hybrid"
     rerank_top_n: int = 3  # 最终条数上限（保护用，不是目标值）
     # 精排候选池。最终能装几条由上下文预算决定，不是由这个数决定 ——
     # 参考 LightRAG 的做法：只设总预算，用预算倒推条数。
@@ -148,6 +152,9 @@ class QaConfig:
             raw = os.getenv(name)
             if raw:
                 setattr(cfg, name.lower(), cast(raw))
+        cfg.retrieval_mode = os.getenv("RETRIEVAL_MODE", cfg.retrieval_mode).strip().lower()
+        if cfg.retrieval_mode not in ("hybrid", "vector"):
+            raise ValueError("RETRIEVAL_MODE 只能是 hybrid 或 vector")
 
         # 生产运行参数：一律从环境变量读，不写进代码
         cfg.api_key = os.getenv("API_KEY", cfg.api_key).strip()

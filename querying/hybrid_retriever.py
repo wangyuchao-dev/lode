@@ -43,7 +43,14 @@ class HybridRetriever:
     def __init__(self, vectorstore, config: QaConfig) -> None:
         self._vs = vectorstore
         self._config = config
-        self._bm25 = BM25Retriever(vectorstore)
+        # 显式模式：vector 仅召唤向量分支；hybrid 才构造/调用 BM25。
+        # 旧实现把 bm25_weight 设为 0 后仍会跑稀疏检索，零分候选还可能被
+        # rrf_scores 留下，导致所谓“纯向量基线”并不纯。
+        self._mode = str(getattr(config, "retrieval_mode", "hybrid")).strip().lower()
+        if self._mode == "vector":
+            self._bm25 = None
+        else:
+            self._bm25 = BM25Retriever(vectorstore)
         # 最近一次检索的降级情况，供上层日志与评测观察
         self.last_degraded: list[str] = []
 
@@ -56,8 +63,18 @@ class HybridRetriever:
         return self._bm25.retrieve(query, k=k)
 
     def _recall_both(self, query: str, k: int) -> tuple[list[Document], list[Document], list[str]]:
-        """两路并行召回。返回 (dense, sparse, 失败分支名)。"""
+        """召回。纯向量模式只走向量分支；混合模式两路并行。返回 (dense, sparse, 失败分支名)。"""
         failed: list[str] = []
+        mode = str(getattr(self._config, "retrieval_mode", "hybrid")).strip().lower()
+        if mode == "vector":
+            try:
+                dense = self._dense(query, k)
+            except Exception as exc:
+                failed.append("dense")
+                log.warning("向量召回失败，本路降级：%s: %s", type(exc).__name__, exc)
+                dense = []
+            return dense or [], [], failed
+
         with ThreadPoolExecutor(max_workers=2) as pool:
             f_dense = pool.submit(self._dense, query, k)
             f_sparse = pool.submit(self._sparse, query, k)
@@ -89,6 +106,14 @@ class HybridRetriever:
 
         dense_docs, sparse_docs, failed = self._recall_both(query, k)
         self.last_degraded = failed
+
+        # 权重为 0 的分支不得贡献候选：否则“纯向量”仍会把 BM25-only 的
+        # 片段带进重排，甚至正好由零分候选补位。显式 vector 模式在召回层
+        # 已经不会调用 BM25；这里同时兜住旧的 weight=0 调用方式。
+        if getattr(self._config, "dense_weight", 1.0) <= 0:
+            dense_docs = []
+        if getattr(self._config, "bm25_weight", 1.0) <= 0:
+            sparse_docs = []
 
         # 两路都空：直接返回，别做无意义的融合
         if not dense_docs and not sparse_docs:

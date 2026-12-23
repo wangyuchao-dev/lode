@@ -297,6 +297,9 @@ class Agent:
                 "evidence": [],
                 "context": "",
                 "answer": "未找到相关资料。",
+                "cached": bool(found.get("cached", False)),
+                "relaxed": bool(found.get("relaxed", False)),
+                "retrieval_degraded": found.get("retrieval_degraded", []),
             }
 
         return {
@@ -306,6 +309,9 @@ class Agent:
             "evidence": found["evidence"],
             "context": found["context"],
             "search_query": found["search_query"],
+            "cached": bool(found.get("cached", False)),
+            "relaxed": bool(found.get("relaxed", False)),
+            "retrieval_degraded": found.get("retrieval_degraded", []),
         }
 
     def _stream_chain(self, plan: dict[str, Any], question: str, memory: Memory):
@@ -405,6 +411,9 @@ class Agent:
                     "search_query": plan["search_query"],
                     "session_id": session_id,
                     "postcheck": plan.get("postcheck"),
+                    "cached": bool(plan.get("cached", False)),
+                    "relaxed": bool(plan.get("relaxed", False)),
+                    "retrieval_degraded": plan.get("retrieval_degraded", []),
                 }
             except Exception as exc:  # 模型超时 / 503 / 检索异常，任何一条都会抛
                 import traceback
@@ -427,6 +436,9 @@ class Agent:
                     "search_query": kept.get("search_query"),
                     "session_id": session_id,
                     "postcheck": None,
+                    "cached": bool(kept.get("cached", False)),
+                    "relaxed": bool(kept.get("relaxed", False)),
+                    "retrieval_degraded": kept.get("retrieval_degraded", []),
                 }
 
     def chat_stream(self, session_id: str, question: str):
@@ -477,16 +489,21 @@ class Agent:
                     yield {"event": "delta", "text": chunk}
                 answer = "".join(parts)
 
-            # 流式已经把字吐给前端了，正文改不了；这里只做检测，
-            # 把结果挂在 done 事件上 —— 前端可据此提示「本条未通过校验」，
-            # 离线统计也能拿到拦截率。检测不影响已经显示的答案。
+            # 流式先把原始 token 发给前端，但不能把未经校验的原文写进记忆，
+            # 最终答案也必须是校验后的版本。前端在 done 时替换预览文本。
             # 固定答复（kind=answer，如「未找到相关资料」）是代码写死的，不用校验。
+            final_answer = answer
             postcheck_info = None
             if plan["kind"] != "answer" and plan["route"] == "rag" and answer:
-                _, postcheck_info = self._rag.verify(answer, plan["evidence"])
+                final_answer, postcheck_info = self._rag.verify(answer, plan["evidence"])
 
-            self._remember(session_id, question, answer)
-            yield {"event": "done", "answer": answer, "postcheck": postcheck_info}
+            self._remember(session_id, question, final_answer)
+            yield {
+                "event": "done",
+                "answer": final_answer,
+                "postcheck": postcheck_info,
+                "replaced": final_answer != answer,
+            }
         except Exception as e:
             import traceback
 
