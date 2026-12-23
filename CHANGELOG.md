@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+### Fixed · 评测会话隔离、纯向量模式、空召回与流式终稿（2026-12-23）
+
+- `eval/runner.py` 为 live 评测使用唯一批次、独立 SQLite 记忆库和批次化会话名；首轮前要求会话为空，后续轮只允许本题此前问答，并记录 judge/runner/数据集指纹、adapter 配置与每条记录的 `turns`。
+- `config/setting.py`、`eval/adapters.py`、`querying/hybrid_retriever.py`、`querying/rrf.py` 支持显式 `vector` 模式：向量模式不构造/调用 BM25，也不因向量路失败回退；零权重候选不进入 RRF。
+- `querying/retrank.py`、`querying/pipeline.py` 返回本次排序并清空空召回状态，避免复用上一问的 ranked。
+- `agent/orchestrator.py`、`web/index.html` 让流式终稿在 postcheck 后替换预览并写入下一轮记忆；新增隔离、流式、wiring 与题目判分回归测试。
+- 这些改动在 `d2fc52a` 之后提交为 `fe747d8`（代码）、`8ad1428`（题库/构建器）、`72917ff`（回归测试）。
+
+### Changed · 评审定向修订与 2026-12-23 隔离基线 → 202/220 = 91.8%
+
+- 7 条定向修订：m06/m13 比较结论与 `forbidden`，m10 题面与判据对齐，m07 补跨文档住宿证据，h06/h10/h12 标注所需事实与推理步骤；总条数与 suite 计数不变。
+- 2026-12-23 全量 230 条隔离基线：**202/220 = 91.8%**（dev 175/190、holdout 27/30）；230 次首轮检查、35 次前缀检查、0 失败；HNSW/向量回退为 0。新报告为 `eval/results/report-2026-12-23-live.md`。
+- 历史结果保留：12-15 final 93.6%（206/220）、12-16 首判 206/220 / 重判 207/220 = 94.1%。12-23 复核发现旧 runner 共享会话记忆；新旧差异还混有题目/判分修订，不能只归因于隔离。结果文件的 `git` 字段保留产生时的 `d2fc52a + dirty` 现场；代码/题库内容对应提交 `fe747d8`、`8ad1428`、`72917ff`，并用 judge/runner/dataset 指纹核对（数据集指纹 `12a9627eb41f4241` 一致）。
+- 230 条为单次运行：稳定性 pass@n/pass^n 与答案一致性**未测**；token 只按当前/末轮问题与答案字符粗估（多轮不含此前轮次、检索上下文和全部模型调用），不是 API 账单；E6 若只用单次运行与粗估 token，只能作相对比较。
+- 文档：README / eval/README / docs/eval-framework / docs/agent-design / docs/deployment / CONTRIBUTING 同步到 91.8%；旧 94.1/93.6 保留为历史。
+- 报告：`eval/report.py` 对单次运行显示「稳定性/答案一致性未测（单次运行）」，把单版 Wilson 半宽与配对 MDE 分开，报告头加入批次/隔离/指纹信息；token 粗估限定为当前/末轮问题与答案字符。新增 `report-2026-12-23-live.md`，旧报告保留。
+
 ### Fixed · Chroma 向量回退修复后 230 重跑 + x22 判分修正 → 94.1%（2026-12-16/17）
 
 - 2026-12-16 发现长进程连续检索时 Chroma 多集合的 HNSW reader 报 `Nothing found on disk`，lode 静默回退 BM25。用运行时缓存清理修复（不改 lode 源码）后全量重跑 230 条（`--split all --bind-mode all`）：HNSW 报错与向量回退的内外计数均为 0；结果 `eval/results/all-all-live-fixed-20261216-105234.json` 首判 206/220（93.6%），相对 12-15 final 共 6 条翻转（多跳 33/35→35/35、多文档 28/35→27/35、安全 35/35→34/35；dev 178/190、holdout 28/30）。
