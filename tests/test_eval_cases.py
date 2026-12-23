@@ -21,6 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "eval"))
 
+import metrics  # noqa: E402
 import verify_cases  # noqa: E402
 
 DATASETS = os.path.join(ROOT, "eval", "datasets")
@@ -119,6 +120,58 @@ class TestEvidenceIsReal(unittest.TestCase):
             0,
             "有证据对不上原文 —— 这类题测的是出题人的想象，不是系统能力",
         )
+
+
+class TestComparisonRules(unittest.TestCase):
+    """2026-12-23 评审修订：比较结论不能被事实关键词替代。"""
+
+    def setUp(self):
+        self.cases = {}
+        for rows in load_all().values():
+            for case in rows:
+                self.cases[case["id"]] = case
+
+    def test_m06_uncertain_verdict_no_longer_passes(self):
+        case = self.cases["m06"]
+        answer = (
+            "根据员工手册，五千元以下采购由部门负责人审批。"
+            "但上下文中未找到采购报销办法的相关内容，因此无法判断两者规定是否一致。"
+        )
+        self.assertFalse(metrics.answer_pass(case, answer))
+        self.assertTrue(metrics.answer_pass(case, "没有差别，都是部门负责人审批。"))
+
+    def test_m13_explicit_docs_and_different_verdict(self):
+        case = self.cases["m13"]
+        answer = (
+            "不一样。《带页眉页脚的采购报销办法》只要求开票方证明并加盖公章；"
+            "《星辰科技管理制度汇编》还要求发票记账联复印件并经财务负责人审批。"
+        )
+        self.assertTrue(metrics.answer_pass(case, answer))
+        self.assertFalse(
+            metrics.answer_pass(
+                case,
+                "一样。都要求开票方证明、公章、复印件和财务负责人审批。",
+            )
+        )
+
+    def test_m10_question_now_asks_for_both_comparison_sides(self):
+        case = self.cases["m10"]
+        self.assertIn("触发线是多少", case["question"])
+        self.assertIn("按金额如何划分", case["question"])
+        self.assertTrue(
+            metrics.answer_pass(
+                case,
+                "不属于同一类。平台默认 CPU 使用率百分之七十作为扩容触发线；"
+                "采购审批按金额分档，五万元以上须报总经理审批。",
+            )
+        )
+        self.assertFalse(metrics.answer_pass(case, "不属于同一类规定。"))
+
+    def test_single_fact_multihop_items_are_annotated(self):
+        for cid in ("h06", "h10", "h12"):
+            case = self.cases[cid]
+            self.assertTrue(case.get("required_facts"), cid)
+            self.assertTrue(case.get("reasoning_steps"), cid)
 
 
 if __name__ == "__main__":
