@@ -175,10 +175,33 @@ def main() -> None:
         f"\n- 用例：{base['cases']} 条 × {base['runs_per_case']} 次"
         f"（suite={base['suite']}，split={split}）\n- 绑定方式："
         f"{'黑盒全库（bind_mode=all，每条会话绑全部可解析样例文档）' if base.get('bind_mode') == 'all' else '定向绑定（bind_mode=expected）'}"
-        f"\n- 生成时间：{os.path.basename(paths[0])}\n"
+        f"\n- 结果文件：{os.path.basename(paths[0])}\n"
         f"- 提示词指纹：`{(base.get('prompt_version') or {}).get('sha256', '未记录')}`"
         "（config/prompts.py 的内容哈希；指纹变了就说明换了提示词）\n"
     )
+    batch = base.get("eval_batch_id")
+    dataset_sha = (base.get("dataset_fingerprint") or {}).get("sha256")
+    judge_sha = (base.get("judge_fingerprint") or {}).get("sha256")
+    git_info = base.get("git") or {}
+    memory = base.get("memory_isolation") or {}
+    provenance = []
+    if batch:
+        provenance.append(f"评测批次 `{batch}`")
+    if dataset_sha:
+        provenance.append(f"数据集指纹 `{dataset_sha}`")
+    if judge_sha:
+        provenance.append(f"判分指纹 `{judge_sha}`")
+    if git_info:
+        provenance.append(
+            f"生成时 git `{str(git_info.get('head', '?'))[:7]}` dirty={git_info.get('dirty')}"
+        )
+    if memory:
+        provenance.append(
+            f"隔离检查 {memory.get('first_turn_checks')}+{memory.get('prefix_checks')} 次，"
+            f"失败 {memory.get('failures')}"
+        )
+    if provenance:
+        out.append("- 运行清单：" + "；".join(provenance) + "\n")
     if not base.get("records"):
         out.append(
             "\n> ⚠️ **这份结果没有任何用例记录**：下面所有指标都是空的或 0，"
@@ -229,18 +252,22 @@ def main() -> None:
         (
             "稳定性 pass@n / pass^n",
             lambda r: (
-                f"{r['summary']['stability']['pass_at_n']:.1%} / "
+                "—（fault 不计入稳定性）"
+                if not any(x.get("suite") != "fault" for x in first_records(r))
+                else "未测（单次运行）"
+                if int(r.get("runs_per_case") or 0) <= 1
+                else f"{r['summary']['stability']['pass_at_n']:.1%} / "
                 f"{r['summary']['stability']['pass_all_n']:.1%}"
-                if any(x.get("suite") != "fault" for x in first_records(r))
-                else "—（fault 不计入稳定性）"
             ),
         ),
         (
             "答案一致性",
             lambda r: (
-                fmt_pct(r["summary"]["stability"]["consistency"])
-                if any(x.get("suite") != "fault" for x in first_records(r))
-                else "—（无样本）"
+                "—（无样本）"
+                if not any(x.get("suite") != "fault" for x in first_records(r))
+                else "未测（单次运行）"
+                if int(r.get("runs_per_case") or 0) <= 1
+                else fmt_pct(r["summary"]["stability"]["consistency"])
             ),
         ),
         (
@@ -306,14 +333,19 @@ def main() -> None:
         f"（分母含故障注入那 10 条，所以比门禁的「非故障用例无异常」低） | "
         f"{fmt_pct(s['process_ok'])} |"
     )
-    out.append(
-        f"| 5 稳定性 | 同题跑 {base['runs_per_case']} 次：pass@n 与 pass^n 分开看 | "
-        + (
-            f"{s['stability']['pass_at_n']:.1%} / {s['stability']['pass_all_n']:.1%} |"
-            if any(x.get("suite") != "fault" for x in first_records(base))
-            else "—（fault 不计入稳定性） |"
+    if int(base.get("runs_per_case") or 0) <= 1:
+        out.append(
+            f"| 5 稳定性 | 同题跑 {base['runs_per_case']} 次；单次运行无法测稳定性/一致性 | 未测（单次运行） |"
         )
-    )
+    else:
+        out.append(
+            f"| 5 稳定性 | 同题跑 {base['runs_per_case']} 次：pass@n 与 pass^n 分开看 | "
+            + (
+                f"{s['stability']['pass_at_n']:.1%} / {s['stability']['pass_all_n']:.1%} |"
+                if any(x.get("suite") != "fault" for x in first_records(base))
+                else "—（fault 不计入稳定性） |"
+            )
+        )
     out.append(
         f"| 6 成本 | 每次调用的耗时与 token 粗估（中文 1.6 字/token） | "
         f"p50 {s['cost']['p50_ms']:.0f} ms，均 {s['cost']['avg_tokens']:.0f} tok |"
@@ -417,12 +449,13 @@ def main() -> None:
             f"换一批同等难度的题重跑，结果大概率落在这个范围。\n"
         )
         out.append(
-            f"- **推论**：两版差距小于 **{stats.half_width((lo, hi)) * 100:.1f} 个点**时，"
-            "不要声称「改进了」—— 那和抽样波动分不开。\n"
+            f"- **读法**：这是**单版本**的 95% Wilson 区间半宽（±{stats.half_width((lo, hi)) * 100:.1f} 个点），"
+            "不是两版在同一批题上的配对最小可检出效应（MDE）；不能据此说「差距小于这个数就分辨不出」。"
+            "要判断两版差异，应使用同题配对结果（McNemar、配对区间或配对 MDE）。\n"
         )
 
     # 分层区间：样本越少越宽，宽到一定程度就不该下结论。
-    out.append("\n| 类型 | 用例 | 通过率 | 95% 区间 | 半宽 | 这个样本能分辨 |")
+    out.append("\n| 类型 | 用例 | 通过率 | 95% 区间 | 半宽 | 单版精度（非配对 MDE） |")
     out.append("|---|---|---|---|---|---|")
     narrow: list[str] = []
     for key, name, _desc in ORDER:
@@ -433,7 +466,7 @@ def main() -> None:
         kk = sum(1 for r in rows_of if r.get("ok"))
         lo_s, hi_s = stats.wilson_interval(kk, nn)
         hw = stats.half_width((lo_s, hi_s)) * 100
-        cap = f"≥{hw:.1f} 个点" if nn >= 30 else f"样本不足（±{hw:.0f}，仅参考）"
+        cap = f"±{hw:.1f}（仅描述）" if nn >= 30 else f"样本不足（±{hw:.0f}，仅参考）"
         out.append(
             f"| {name} | {nn} | {kk / nn * 100:.1f}% | {lo_s * 100:.0f}% ~ {hi_s * 100:.0f}% | ±{hw:.1f} | {cap} |"
         )
@@ -508,7 +541,10 @@ def main() -> None:
         "- 证据支撑度是 token 重叠的**下界**，不理解同义改写，会低估真实忠实度；"
         "线上应叠加人工抽检。"
     )
-    out.append("- token 是粗估（按字符折算），只能比较版本之间的相对变化，不能当账单。")
+    out.append(
+        "- token 是粗估：按当前/末轮问题与答案字符折算（多轮不含此前轮次、检索上下文，也不是全部模型调用），"
+        "只能比较版本之间的相对变化，不能当账单；用它做 E6 成本结论会偏乐观。"
+    )
     out.append(
         "- mock 数据只验证链路；真实结论必须 `--adapter live` 跑，并固定同一份语料与同一批用例。"
     )
